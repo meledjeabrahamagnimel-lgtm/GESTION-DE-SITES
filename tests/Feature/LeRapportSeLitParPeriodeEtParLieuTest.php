@@ -200,9 +200,11 @@ class LeRapportSeLitParPeriodeEtParLieuTest extends TestCase
         $cles = array_keys($page->instance()->onglets);
 
         $this->assertLessThan(array_search('conclusion', $cles, true), array_search('commerciaux', $cles, true));
-        $this->assertSame(array_search('charges', $cles, true) + 1, array_search('commerciaux', $cles, true), 'Juste après les Charges.');
+        // 01/12 : la Conformité s'insère juste après les Charges, les Commerciaux la suivent.
+        $this->assertSame(array_search('charges', $cles, true) + 1, array_search('conformite', $cles, true), 'Juste après les Charges.');
+        $this->assertSame(array_search('conformite', $cles, true) + 1, array_search('commerciaux', $cles, true));
         // La barre d'onglets, puis le tableau « Contenu du rapport » de la présentation.
-        $page->assertSeeHtmlInOrder(["aller('charges')", "aller('commerciaux')", "aller('conclusion')", "aller('precedent')"]);
+        $page->assertSeeHtmlInOrder(["aller('charges')", "aller('conformite')", "aller('commerciaux')", "aller('conclusion')", "aller('precedent')"]);
         $page->assertSeeInOrder(['Contenu du rapport', 'Commerciaux', 'Récapitulatif par commercial', 'Conclusion', 'Trésorerie, engagements']);
         $page->assertSeeInOrder(['Charges', 'Commerciaux', 'Conclusion']);
     }
@@ -306,7 +308,7 @@ class LeRapportSeLitParPeriodeEtParLieuTest extends TestCase
         ]);
 
         foreach ([[], ['periode' => 'semaine', 'jour' => '2026-11-25'], ['periode' => 'mois', 'mois' => '2026-11', 'ville' => (string) $this->abidjan->id]] as $criteres) {
-            foreach (['presentation', 'ca', 'recouvrement', 'charges', 'conclusion', 'commerciaux', 'precedent', 'depot', 'ia'] as $vue) {
+            foreach (['presentation', 'ca', 'recouvrement', 'charges', 'conformite', 'conclusion', 'commerciaux', 'precedent', 'depot', 'ia'] as $vue) {
                 $page = Volt::actingAs($this->gerant)->test('pilotage.rapport')->set($criteres)->call('aller', $vue)->assertOk();
                 $html = $page->html();
 

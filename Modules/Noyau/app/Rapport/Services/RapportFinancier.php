@@ -3,6 +3,7 @@
 namespace Modules\Noyau\Rapport\Services;
 
 use App\Models\User;
+use App\Support\SchemaDisponible;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -538,6 +539,115 @@ final class RapportFinancier
                 'piecesSansDate' => $this->piecesSansDate(),
                 // Ce que le dépôt ajoute aux charges comptées (les paiements que la caisse n'a pas déjà comptés).
                 'totalRapport' => montant_de($t['total'] + $impots['paye'] + $cnps['paye'] + $somme('salaire', 'paye')),
+            ];
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────── conformité
+
+    /**
+     * Une facture de vente est-elle **déclarée** (normalisée) ?
+     *
+     * Ce que l'application sait d'une vente vient du CATTC (l'import « facture-vente2 » du
+     * logiciel d'atelier, `FormatDesFactures`) ; il ne porte ni numéro FNE, ni lien de
+     * vérification, ni HT, ni timbre : seulement la colonne « N° STICKER », rangée dans
+     * `factures.n_sticker` depuis le 15/09. Le sticker est la vignette que la DGI délivre pour
+     * chaque facture normalisée : une vente qui en a un a été déclarée, une vente qui n'en a pas
+     * ne l'a pas été. `factures_fne` ne sert à rien ici : il ne tient que les **achats** relevés au
+     * portail (l'émetteur y est le fournisseur).
+     *
+     * Un sticker se reconnaît à un chiffre au moins : « - », « néant » ou « sans » laissés dans la
+     * case ne sont pas un sticker, et compter ces lignes comme déclarées gonflerait le déclaré.
+     */
+    public static function estDeclaree(?string $sticker): bool
+    {
+        return $sticker !== null && preg_match('/\d/', $sticker) === 1;
+    }
+
+    /**
+     * Le CA déclaré et le CA non déclaré — l'onglet « Conformité » (01/12).
+     *
+     * Le CA global est exactement celui de l'onglet Chiffre d'affaires (mêmes factures, même
+     * période, même lieu) ; le déclaré en est la part qui porte un sticker (`estDeclaree`), le non
+     * déclaré le reste, par soustraction : les deux font toujours le global, avoirs compris (un
+     * avoir sans sticker diminue le non déclaré).
+     *
+     * **La TVA ne se devine pas** (décision du 24/11) : celle du déclaré est la somme des TVA **lues
+     * sur la facture** (`factures.montant_tva`, saisies à l'écran Écritures) ; les factures
+     * déclarées dont on n'a pas lu la TVA sont comptées à part, jamais estimées à 18 %. Le timbre
+     * n'est porté par aucune donnée de vente : l'onglet le dit plutôt que de l'inventer. Les
+     * pièces d'impôts déposées (`PieceRapport` nature `impot`) sont celles de l'entreprise, comme à
+     * l'onglet Charges : une pièce ne porte ni ville ni activité.
+     *
+     * @return array<string, mixed>
+     */
+    public function conformite(): array
+    {
+        return $this->une('conformite', function () {
+            $tvaLisible = SchemaDisponible::colonne('factures', 'montant_tva') && SchemaDisponible::colonne('factures', 'montant_ht');
+            $colonnes = ['factures.date', 'factures.montant', 'factures.ville_id', 'factures.n_sticker'];
+
+            $lignes = $this->dansLeLieu(Facture::query()->duChiffreDAffaires())
+                ->whereBetween('factures.date', [$this->debut(), $this->fin()])
+                ->toBase()
+                ->get($tvaLisible ? [...$colonnes, 'factures.montant_ht', 'factures.montant_tva'] : $colonnes);
+
+            [$declarees, $autres] = $lignes->partition(fn ($l) => self::estDeclaree($l->n_sticker));
+            $global = montant_de($lignes->sum('montant'));
+            $declare = montant_de($declarees->sum('montant'));
+            $part = fn ($d, $g) => $g != 0 ? $d / $g : null;
+
+            // Le détail par mois : la même ventilation que l'onglet CA, une fois sur tout, une fois sur le déclaré.
+            $tousParMois = self::ventiler($lignes, $this->periode->mois(), 'date', 'montant');
+            $declaresParMois = self::ventiler($declarees, $this->periode->mois(), 'date', 'montant');
+            $parMois = array_map(fn ($t, $dc) => $t + [
+                'global' => $t['montant'], 'declare' => $dc['montant'], 'nombreDeclare' => $dc['nombre'],
+                'nonDeclare' => montant_de($t['montant'] - $dc['montant']), 'part' => $part($dc['montant'], $t['montant']),
+            ], $tousParMois, $declaresParMois);
+
+            $villes = Ville::withoutGlobalScopes()->pluck('nom', 'id');
+            $parVille = $lignes->groupBy(fn ($l) => $l->ville_id === null ? '' : (string) $l->ville_id)
+                ->map(function ($g, $id) use ($villes, $part) {
+                    $d = montant_de($g->filter(fn ($l) => self::estDeclaree($l->n_sticker))->sum('montant'));
+                    $t = montant_de($g->sum('montant'));
+
+                    return ['ville' => $id === '' ? 'Non rattaché' : (string) ($villes[(int) $id] ?? 'Ville '.$id), 'nombre' => $g->count(),
+                        'global' => $t, 'declare' => $d, 'nonDeclare' => montant_de($t - $d), 'part' => $part($d, $t)];
+                })->sortByDesc('global')->values()->all();
+
+            $lues = $tvaLisible ? $declarees->whereNotNull('montant_tva') : collect();
+            $nonLues = $tvaLisible ? $declarees->whereNull('montant_tva') : $declarees;
+
+            $pieces = $this->pieces()->where('nature', 'impot')->sortBy('date_piece')->values();
+
+            return [
+                'global' => $global,
+                'nombre' => $lignes->count(),
+                'declare' => $declare,
+                'nombreDeclare' => $declarees->count(),
+                'nonDeclare' => montant_de($global - $declare),
+                'nombreNonDeclare' => $autres->count(),
+                'part' => $part($declare, $global),
+                'parMois' => $parMois,
+                'parVille' => $parVille,
+                'tva' => [
+                    // Avant la migration du 24/11, aucune TVA n'a pu être lue.
+                    'disponible' => $tvaLisible,
+                    'ht' => montant_de($lues->sum(fn ($l) => montant_de($l->montant_ht ?? 0))),
+                    'tva' => montant_de($lues->sum(fn ($l) => montant_de($l->montant_tva))),
+                    'facturesLues' => $lues->count(),
+                    'ttcLu' => montant_de($lues->sum('montant')),
+                    'facturesNonLues' => $nonLues->count(),
+                    'ttcNonLu' => montant_de($nonLues->sum('montant')),
+                ],
+                // Le CATTC ne porte pas le timbre, et aucune autre donnée de vente non plus.
+                'timbre' => null,
+                'impots' => [
+                    'pieces' => $pieces,
+                    'paye' => montant_de($pieces->where('statut', 'paye')->sum('montant')),
+                    'aRegler' => montant_de($pieces->where('statut', 'du')->sum('montant')),
+                ],
+                'piecesSansDate' => $this->piecesSansDate(),
             ];
         });
     }

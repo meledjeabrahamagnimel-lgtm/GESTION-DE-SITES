@@ -211,6 +211,8 @@ $onglets = computed(fn () => array_filter([
     // Les Commerciaux avant la Conclusion (demande du propriétaire, 25/11) : la conclusion referme
     // le rapport chiffré, après l'activité de l'équipe.
     'presentation' => 'Présentation', 'ca' => 'Chiffre d\'affaires', 'recouvrement' => 'Recouvrement', 'charges' => 'Charges',
+    // 01/12 : « le CA déclaré et le CA non déclaré », juste après les Charges.
+    'conformite' => 'Conformité',
     'commerciaux' => 'Commerciaux', 'conclusion' => 'Conclusion', 'precedent' => 'Année précédente', 'depot' => 'Dépôt de fichiers',
     // Le dernier « slide » : l'assistant IA — sur habilitation `rapport.ia`, personne au départ.
     'ia' => HabilitationsDActions::accorde(auth()->user(), 'rapport', 'ia') ? 'Assistant IA' : null,
@@ -581,6 +583,7 @@ $revenirALEtat = function () {
             @case('ca') Chiffre d'affaires : {{ $periode }} @break
             @case('recouvrement') Recouvrement : @if ($per->estLExercice()) état des impayés au {{ now()->format('d/m/Y') }}{{ $this->lieuChoisi !== '' ? ', '.$this->lieuChoisi : '' }} @else impayés des factures émises, {{ $periode }} @endif @break
             @case('charges') Charges : {{ $periode }} @break
+            @case('conformite') Conformité : CA déclaré et non déclaré, {{ $periode }} @break
             @case('commerciaux') Commerciaux : récapitulatif, {{ $periode }} @break
             @case('conclusion') Conclusion : trésorerie, engagements et recouvrement à réaliser, {{ $periode }} @break
             @case('precedent') Année précédente : @if ($per->estLExercice()) grandes lignes de {{ $d['exercice'] - 1 }} @else la même période un an plus tôt @endif @break
@@ -645,6 +648,7 @@ $revenirALEtat = function () {
         <tr><td><b>Chiffre d'affaires</b></td><td>CA global, par ville, par activité, par ville et activité, par mois, par semaine ; factures sans code éditeur</td></tr>
         <tr><td><b>Recouvrement</b></td><td>Impayés : dix premiers clients, autres clients, ancienneté</td></tr>
         <tr><td><b>Charges</b></td><td>Fournisseurs, autres fournisseurs, salaires, impôts, CNPS, autres ; classement des dépenses ; charges par semaine et par mois</td></tr>
+        <tr><td><b>Conformité</b></td><td>CA global, CA déclaré (factures normalisées, avec sticker), CA non déclaré, part déclarée ; par mois et par ville ; TVA lue sur le déclaré, impôts déposés</td></tr>
         <tr><td><b>Commerciaux</b></td><td>Récapitulatif par commercial : prospections, devis, factures, réalisé, objectif, encours</td></tr>
         <tr><td><b>Conclusion</b></td><td>Trésorerie, engagements, délais, recouvrement à réaliser, synthèse</td></tr>
         <tr><td><b>Année précédente</b></td><td>Les grandes lignes de l'exercice précédent</td></tr>
@@ -851,6 +855,72 @@ $revenirALEtat = function () {
             </tbody></table></div>
         </div>
     </div>
+@endif
+
+{{-- ═══════════════════ Conformité (01/12) ═══════════════════ --}}
+{{-- « Le CA global, le CA déclaré, le CA non déclaré. » Une vente est déclarée quand elle porte
+     son sticker de facture normalisée (`RapportFinancier::estDeclaree`) ; le non déclaré est le
+     reste. La TVA n'est jamais estimée : seule celle lue sur la facture est sommée. --}}
+@if ($this->vue === 'conformite')
+    @php $co = $this->rapport->conformite(); $tv = $co['tva']; $imp = $co['impots']; @endphp
+    <div class="rp-section">A. CA déclaré et CA non déclaré</div>
+    <div class="rp-grille">
+        {!! $kpi('CA global', $f($co['global']).' F', $co['nombre'].' factures, comme l\'onglet Chiffre d\'affaires', '#191B20') !!}
+        {!! $kpi('CA déclaré (normalisé)', $f($co['declare']).' F', $co['nombreDeclare'].' factures avec sticker', '#0E9F6E') !!}
+        {!! $kpi('CA non déclaré', $f($co['nonDeclare']).' F', $co['nombreNonDeclare'].' factures sans sticker', '#C8102E') !!}
+        {!! $kpi('Part déclarée', $pct($co['part']), 'du CA global', '#2563EB') !!}
+    </div>
+    <div class="rp-aide">Une facture de vente est déclarée quand elle porte un n° de sticker de facture normalisée (colonne « N° STICKER » du fichier du chiffre d'affaires). Le non déclaré est le CA global moins le déclaré, avoirs compris.</div>
+
+    <div class="rp-section">B. Par mois</div>
+    <div class="rp-boite"><table class="rp-table"><thead><tr><th>Mois</th><th>CA global (FCFA)</th><th>CA déclaré (FCFA)</th><th>CA non déclaré (FCFA)</th><th>Part déclarée</th></tr></thead><tbody>
+        @foreach ($co['parMois'] as $l)
+            <tr><td>{{ $l['libelle'] }}{{ $etatTranche($l) }}</td><td class="d">{{ $f($l['global']) }}</td><td class="d">{{ $f($l['declare']) }}</td><td class="d {{ $l['nonDeclare'] > 0 ? 'rp-rouge' : '' }}">{{ $f($l['nonDeclare']) }}</td><td class="d">{{ $pct($l['part']) }}</td></tr>
+        @endforeach
+        <tr class="rp-total"><td>TOTAL</td><td class="d">{{ $f($co['global']) }}</td><td class="d">{{ $f($co['declare']) }}</td><td class="d">{{ $f($co['nonDeclare']) }}</td><td class="d">{{ $pct($co['part']) }}</td></tr>
+    </tbody></table></div>
+
+    <div class="rp-section">C. Par ville</div>
+    <div class="rp-boite"><table class="rp-table"><thead><tr><th>Ville</th><th>Nb factures</th><th>CA global (FCFA)</th><th>CA déclaré (FCFA)</th><th>CA non déclaré (FCFA)</th><th>Part déclarée</th></tr></thead><tbody>
+        @forelse ($co['parVille'] as $l)
+            <tr class="{{ $l['ville'] === 'Non rattaché' ? 'rp-alerte' : '' }}"><td>{{ $l['ville'] }}</td><td class="d">{{ $f($l['nombre']) }}</td><td class="d">{{ $f($l['global']) }}</td><td class="d">{{ $f($l['declare']) }}</td><td class="d">{{ $f($l['nonDeclare']) }}</td><td class="d">{{ $pct($l['part']) }}</td></tr>
+        @empty
+            <tr><td colspan="6" style="color:#6B6F78;">Aucune facture sur la période.</td></tr>
+        @endforelse
+        <tr class="rp-total"><td>TOTAL</td><td class="d">{{ $f($co['nombre']) }}</td><td class="d">{{ $f($co['global']) }}</td><td class="d">{{ $f($co['declare']) }}</td><td class="d">{{ $f($co['nonDeclare']) }}</td><td class="d">{{ $pct($co['part']) }}</td></tr>
+    </tbody></table></div>
+
+    <div class="rp-section">D. Impôts liés au déclaré</div>
+    <div class="rp-boite"><table class="rp-table"><thead><tr><th>Élément</th><th>Factures</th><th>Montant (FCFA)</th></tr></thead><tbody>
+        @if ($tv['disponible'])
+            <tr><td>CA déclaré dont la TVA est lue sur la facture (TTC)</td><td class="d">{{ $f($tv['facturesLues']) }}</td><td class="d">{{ $f($tv['ttcLu']) }}</td></tr>
+            <tr><td>Hors taxes lu</td><td></td><td class="d">{{ $f($tv['ht']) }}</td></tr>
+            <tr class="rp-total"><td>TVA collectée sur le déclaré (lue)</td><td class="d">{{ $f($tv['facturesLues']) }}</td><td class="d rp-rouge">{{ $f($tv['tva']) }}</td></tr>
+        @endif
+        <tr><td>CA déclaré dont la TVA n'est pas lue (non estimée)</td><td class="d">{{ $f($tv['facturesNonLues']) }}</td><td class="d">{{ $f($tv['ttcNonLu']) }}</td></tr>
+        <tr><td>Timbre</td><td></td><td class="d" style="color:#6B6F78;">non connu</td></tr>
+    </tbody></table></div>
+    <div class="rp-aide">
+        @if (! $tv['disponible'])
+            La TVA des ventes ne se lit qu'après la mise à jour du 24/11 ; d'ici là, elle n'est pas connue.
+        @elseif ($tv['facturesNonLues'] > 0)
+            Le fichier du chiffre d'affaires ne donne que le TTC : la TVA de {{ $tv['facturesNonLues'] }} facture(s) déclarée(s) n'est pas encore lue (écran Écritures, « TVA lue ») et n'est pas estimée.
+        @else
+            Toutes les factures déclarées de la période ont leur TVA lue.
+        @endif
+        Le timbre n'est porté par aucune donnée de vente de l'application : il n'est pas calculé.
+    </div>
+
+    <div class="rp-section">E. Pièces d'impôts déposées, {{ $per->libelle() }}</div>
+    <div class="rp-boite"><table class="rp-table"><thead><tr><th>Pièce</th><th>Date</th><th>Statut</th><th>Montant (FCFA)</th></tr></thead><tbody>
+        @forelse ($imp['pieces'] as $p)
+            <tr><td>{{ $p->libelle }}{{ $p->reference ? ' · '.$p->reference : '' }}</td><td class="c">{{ $p->date_piece?->format('d/m/Y') ?? 'Sans date' }}</td><td class="c {{ $p->statut === 'paye' ? '' : 'rp-rouge' }}">{{ $p->statut === 'paye' ? 'Payé' : ($p->statut === 'du' ? 'À régler' : 'Information') }}</td><td class="d">{{ $f($p->montant) }}</td></tr>
+        @empty
+            <tr><td colspan="4" style="color:#6B6F78;">Aucune pièce d'impôt sur la période : déposez l'avis ou la déclaration dans « Dépôt de fichiers ».</td></tr>
+        @endforelse
+        <tr class="rp-total"><td colspan="3">PAYÉ {{ $f($imp['paye']) }} F, À RÉGLER</td><td class="d rp-rouge">{{ $f($imp['aRegler']) }}</td></tr>
+    </tbody></table></div>
+    <div class="rp-aide">Les impôts sont ceux de l'entreprise : une pièce ne porte ni ville ni activité, le filtre de lieu ne les partage pas.@if ($co['piecesSansDate'] > 0) {{ $co['piecesSansDate'] }} pièce(s) de l'exercice sans date ne se placent dans aucune période.@endif</div>
 @endif
 
 {{-- ═══════════════════ Commerciaux ═══════════════════ --}}
