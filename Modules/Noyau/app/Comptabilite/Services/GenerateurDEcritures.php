@@ -37,6 +37,12 @@ use Modules\Noyau\Imports\Modeles\MouvementCaisse;
  *   - une charge reprise de la caisse ne s'ajoute pas à sa sortie.
  * - Une opération n'est jamais réécrite après envoi : elle est contre-passée (sens inversé, même
  *   référence) et la nouvelle prend sa place. Un brouillon jamais envoyé se remplace simplement.
+ *
+ * **Depuis le 01/12, le moteur propose, une personne valide** (`ValidationDesOperations`) : ce qu'il
+ * écrit attend sa validation à la page d'imputation et n'entre au journal qu'après. Il range chaque
+ * opération dans son onglet (`rubrique`), garde les comptes choisis à la main quand il régénère,
+ * se tait sur une pièce que l'IA écrit (verrou « ia »), et une sortie de caisse qui paie une pièce
+ * déjà portée par la FNE ou le suivi devient un règlement (`PiecesDejaPortees`).
  */
 final class GenerateurDEcritures
 {
@@ -52,7 +58,15 @@ final class GenerateurDEcritures
     private array $imputations = [];
 
     /** @var array<string, int> compteurs du dernier passage */
-    private array $bilan = ['creees' => 0, 'inchangees' => 0, 'remplacees' => 0, 'contrepassees' => 0, 'a_verifier' => 0];
+    private array $bilan = ['creees' => 0, 'inchangees' => 0, 'remplacees' => 0, 'contrepassees' => 0, 'a_verifier' => 0, 'tenues_par_ia' => 0];
+
+    /** @var array<string, object> « source:id » => verrou : les pièces que l'IA écrit, que la règle ne repropose pas (01/12) */
+    private array $tenuesParLIA = [];
+
+    /** Une seule source à générer — la page d'imputation, « Proposer » sur une ligne (01/12). */
+    private ?array $seule = null;
+
+    private ?PiecesDejaPortees $dejaPortees = null;
 
     public function __construct(private readonly int $entrepriseId)
     {
@@ -66,6 +80,66 @@ final class GenerateurDEcritures
                 $this->imputations[$i->source.':'.$i->source_id] = $i->cle_compte;
             }
         }
+        $this->tenuesParLIA = ValidationDesOperations::verrous($entrepriseId, ValidationDesOperations::IA);
+    }
+
+    /**
+     * Propose les écritures d'une seule pièce — la ligne de la page d'imputation qui n'en a pas
+     * encore (01/12). Mêmes règles que la période entière, une source seulement ; les sources
+     * disparues ne se cherchent pas ici.
+     *
+     * @return array<string, int>
+     */
+    public function genererLaSource(string $source, int $id): array
+    {
+        abort_unless(array_key_exists($source, ValidationDesOperations::SOURCES), 404);
+        $this->seule = [$source, $id];
+
+        $this->piecesDuSuivi('1900-01-01', '2999-12-31');
+        $this->fneSeules('1900-01-01', '2999-12-31');
+        $this->reglementsFournisseurs('1900-01-01', '2999-12-31');
+        $this->sortiesEtEntreesDeCaisse('1900-01-01', '2999-12-31');
+        $this->chargesSaisies('1900-01-01', '2999-12-31');
+        $this->ventes('1900-01-01', '2999-12-31');
+        $this->encaissements('1900-01-01', '2999-12-31');
+        $this->seule = null;
+
+        return $this->bilan;
+    }
+
+    /** Restreint une lecture à la source demandée seule ; vrai si cette source est à sauter. */
+    private function horsDeLaSource(string $source, $requete, string $colonne = 'id'): bool
+    {
+        if ($this->seule === null) {
+            return false;
+        }
+        if ($this->seule[0] !== $source) {
+            return true;
+        }
+        $requete->where($colonne, $this->seule[1]);
+
+        return false;
+    }
+
+    private function dejaPortees(): PiecesDejaPortees
+    {
+        return $this->dejaPortees ??= new PiecesDejaPortees($this->entrepriseId);
+    }
+
+    /**
+     * L'onglet d'une catégorie de sortie à la page d'imputation (01/12) : les charges par nature, les
+     * pièces et travaux ensemble, les impôts à part des taxes, le reste en « Autres décaissements ».
+     */
+    public static function rubriqueDeLaCategorie(?string $categorie): string
+    {
+        return match ($categorie) {
+            'Salaires & personnel' => 'salaires',
+            'Fonctionnement' => 'fonctionnement',
+            'Impôts' => 'impots',
+            'Taxes & frais administratifs' => 'taxes',
+            'Achats pièces', "Main-d'œuvre & sous-traitance", 'Règlements fournisseurs', 'Achats divers' => 'pieces',
+            default => 'autres',
+        };
     }
 
     /** Le compte d'une imputation décidée par une personne pour cette source, s'il y en a une. */
@@ -116,13 +190,18 @@ final class GenerateurDEcritures
         $assujettis = DB::table('referentiel_fournisseurs')->where('entreprise_id', $this->entrepriseId)
             ->pluck('assujetti_tva', 'nom_normalise');
 
-        DB::table('factures_fournisseurs')->where('entreprise_id', $this->entrepriseId)
-            ->whereBetween('date_facture', [$debut, $fin])->orderBy('id')
+        $requete = DB::table('factures_fournisseurs')->where('entreprise_id', $this->entrepriseId)
+            ->whereBetween('date_facture', [$debut, $fin]);
+        if ($this->horsDeLaSource('suivi', $requete)) {
+            return;
+        }
+        $requete->orderBy('id')
             ->chunk(500, function ($pieces) use ($fne, $assujettis) {
                 foreach ($pieces as $p) {
                     $f = $fne[$p->id] ?? null;
                     $nom = Tiers::normaliser((string) $p->fournisseur);
-                    $this->enregistrer($this->achat(
+                    // La FNE d'abord (01/12) : une pièce qu'une FNE certifie se range avec les FNE.
+                    $this->enregistrer(['rubrique' => $f ? 'fne' : 'pieces'] + $this->achat(
                         source: 'suivi', sourceId: (int) $p->id, date: $p->date_facture,
                         piece: $p->numero_piece ?: ($f->reference ?? 'FF-'.$p->id),
                         fournisseur: $p->fournisseur, ncc: $f->emetteur_ncc ?? null,
@@ -147,12 +226,16 @@ final class GenerateurDEcritures
             return;
         }
 
-        DB::table('factures_fne')->where('entreprise_id', $this->entrepriseId)->whereNull('facture_fournisseur_id')
-            ->whereBetween('date_facture', [$debut, $fin])->orderBy('id')
+        $requete = DB::table('factures_fne')->where('entreprise_id', $this->entrepriseId)->whereNull('facture_fournisseur_id')
+            ->whereBetween('date_facture', [$debut, $fin]);
+        if ($this->horsDeLaSource('fne', $requete)) {
+            return;
+        }
+        $requete->orderBy('id')
             ->chunk(500, function ($factures) {
                 foreach ($factures as $f) {
                     $signe = $f->est_avoir ? -1 : 1;
-                    $this->enregistrer($this->achat(
+                    $this->enregistrer(['rubrique' => 'fne'] + $this->achat(
                         source: 'fne', sourceId: (int) $f->id, date: $f->date_facture,
                         piece: $f->reference ?: 'FNE-'.$f->id,
                         fournisseur: $f->emetteur_nom, ncc: $f->emetteur_ncc,
@@ -226,19 +309,26 @@ final class GenerateurDEcritures
             return;
         }
 
+        $requete = DB::table('reglements_fournisseur')->where('entreprise_id', $this->entrepriseId)
+            ->whereBetween('date_reglement', [$debut, $fin]);
+        if ($this->horsDeLaSource('reglement_fournisseur', $requete)) {
+            return;
+        }
         $caisse = DB::table('mouvements_caisse')->where('entreprise_id', $this->entrepriseId)->pluck('ville_id', 'id');
         $pieces = DB::table('factures_fournisseurs')->where('entreprise_id', $this->entrepriseId)->pluck('numero_piece', 'id');
+        $certifiees = SchemaDisponible::table('factures_fne')
+            ? DB::table('factures_fne')->where('entreprise_id', $this->entrepriseId)->whereNotNull('facture_fournisseur_id')->pluck('id', 'facture_fournisseur_id')
+            : collect();
 
-        DB::table('reglements_fournisseur')->where('entreprise_id', $this->entrepriseId)
-            ->whereBetween('date_reglement', [$debut, $fin])->orderBy('id')
-            ->chunk(500, function ($reglements) use ($caisse, $pieces) {
+        $requete->orderBy('id')
+            ->chunk(500, function ($reglements) use ($caisse, $pieces, $certifiees) {
                 foreach ($reglements as $r) {
                     $villeId = $r->mouvement_caisse_id ? ($caisse[$r->mouvement_caisse_id] ?? $r->ville_id) : $r->ville_id;
                     [$compte, $journal, $motif] = $r->mouvement_caisse_id
                         ? [...$this->caisse($villeId), null]
                         : $this->tresorerie($r->mode_reglement, null, $villeId ?? $this->villeDuSite[$r->site_id] ?? null);
                     $piece = $pieces[$r->facture_fournisseur_id] ?? null;
-                    $this->enregistrer($this->reglement('reglement_fournisseur', (int) $r->id, 'ReglementAchat', $r->date_reglement,
+                    $this->enregistrer(['rubrique' => isset($certifiees[$r->facture_fournisseur_id]) ? 'fne' : 'pieces'] + $this->reglement('reglement_fournisseur', (int) $r->id, 'ReglementAchat', $r->date_reglement,
                         $piece ?: ($r->code_reglement ?: 'RF-'.$r->id), $r->code_reglement, $r->montant,
                         $this->tiers->de(TiersComptables::FOURNISSEUR, $r->fournisseur), $compte, $journal, $motif, $villeId, $r->site_id));
                 }
@@ -262,8 +352,12 @@ final class GenerateurDEcritures
                 ->pluck('libelle', 'mouvement_caisse_id')
             : collect();
 
-        DB::table('mouvements_caisse')->where('entreprise_id', $this->entrepriseId)
-            ->whereBetween('date', [$debut, $fin])->orderBy('id')
+        $requete = DB::table('mouvements_caisse')->where('entreprise_id', $this->entrepriseId)
+            ->whereBetween('date', [$debut, $fin]);
+        if ($this->horsDeLaSource('caisse', $requete)) {
+            return;
+        }
+        $requete->orderBy('id')
             ->chunk(500, function ($mouvements) use ($payees, $reprises) {
                 foreach ($mouvements as $m) {
                     $villeId = $m->ville_id ?? ($m->site_id ? ($this->villeDuSite[$m->site_id] ?? null) : null);
@@ -276,7 +370,7 @@ final class GenerateurDEcritures
                         if (CategorieDeSortie::estUneCharge($categorie)) {
                             continue;
                         }
-                        $this->enregistrer($this->projet('caisse', (int) $m->id, 'VirementDeFonds', $m->date, $journal, $piece,
+                        $this->enregistrer(['rubrique' => 'autres'] + $this->projet('caisse', (int) $m->id, 'VirementDeFonds', $m->date, $journal, $piece,
                             mb_substr('Approvisionnement caisse / '.$texte, 0, 255), $villeId, $m->site_id, [
                                 $this->ligne($caisse, abs(Montants::unites($m->montant)), 0, $piece.' / '.$texte, null),
                                 $this->ligne($this->compte('virements_internes'), 0, abs(Montants::unites($m->montant)), $piece.' / Virement de fonds', null),
@@ -290,22 +384,26 @@ final class GenerateurDEcritures
                     }
 
                     $montant = abs(Montants::unites($m->montant));
+                    $rubrique = ['rubrique' => self::rubriqueDeLaCategorie($categorie)];
+                    // La pièce que cette sortie paie déjà (FNE ou suivi, même fournisseur, même montant) : un
+                    // règlement, jamais une seconde charge — même rangée « Fonctionnement » par son libellé (01/12).
+                    $dejaPortee = CategorieDeSortie::estUneCharge($categorie) ? $this->dejaPortees()->de((int) $m->id) : null;
 
                     if (! CategorieDeSortie::estUneCharge($categorie)) {
-                        $this->enregistrer($this->projet('caisse', (int) $m->id, 'VirementDeFonds', $m->date, $journal, $piece,
+                        $this->enregistrer($rubrique + $this->projet('caisse', (int) $m->id, 'VirementDeFonds', $m->date, $journal, $piece,
                             mb_substr('Sortie de fonds / '.$texte, 0, 255), $villeId, $m->site_id, [
                                 $this->ligne($this->compte('virements_internes'), $montant, 0, $piece.' / '.$texte, null),
                                 $this->ligne($caisse, 0, $montant, $piece.' / Virement de fonds', null),
                             ]));
-                    } elseif (CategorieDeSortie::volet($categorie) === CategorieDeSortie::FOURNISSEURS) {
-                        $this->enregistrer($this->reglement('caisse', (int) $m->id, 'ReglementAchat', $m->date, $piece, null, $m->montant,
+                    } elseif ($dejaPortee !== null || CategorieDeSortie::volet($categorie) === CategorieDeSortie::FOURNISSEURS) {
+                        $this->enregistrer($rubrique + $this->reglement('caisse', (int) $m->id, 'ReglementAchat', $m->date, $piece, null, $m->montant,
                             $this->tiers->de(TiersComptables::FOURNISSEUR, $m->beneficiaire), $caisse, $journal, null, $villeId, $m->site_id, $texte));
                     } else {
                         $repris = $reprises[$m->id] ?? null;
                         $compte = $this->imputationDecidee('caisse', (int) $m->id)
                             ?? ($repris ? ($this->plan['charge:'.$repris]['numero'] ?? null) : null)
                             ?? $this->compte('charge:'.$categorie) ?? $this->compte('charge:Autres');
-                        $this->enregistrer($this->projet('caisse', (int) $m->id, 'ChargeCaisse', $m->date, $journal, $piece,
+                        $this->enregistrer($rubrique + $this->projet('caisse', (int) $m->id, 'ChargeCaisse', $m->date, $journal, $piece,
                             mb_substr($texte !== '' ? $texte : 'Sortie de caisse', 0, 255), $villeId, $m->site_id, [
                                 $this->ligne($compte, $montant, 0, $piece.' / '.$texte, null),
                                 $this->ligne($caisse, 0, $montant, $piece.' / Sortie de caisse', null),
@@ -322,6 +420,9 @@ final class GenerateurDEcritures
         if (SchemaDisponible::colonne('charges', 'mouvement_caisse_id')) {
             $requete->whereNull('mouvement_caisse_id');
         }
+        if ($this->horsDeLaSource('charge', $requete)) {
+            return;
+        }
 
         $requete->orderBy('id')->chunk(500, function ($charges) {
             foreach ($charges as $c) {
@@ -334,7 +435,11 @@ final class GenerateurDEcritures
                     : ($this->imputationDecidee('charge', (int) $c->id) ?? $this->plan['charge:'.$c->libelle]['numero'] ?? $this->compte('charge:Autres'));
                 $texte = trim($c->libelle.' '.($c->tiers ?? ''));
 
-                $this->enregistrer($this->projet('charge', (int) $c->id, $estVirement ? 'VirementDeFonds' : 'ChargeSaisie', $c->date,
+                $rubrique = $estVirement ? 'autres' : match ($c->libelle) {
+                    'Achats pièces' => 'pieces', 'Salaires & personnel' => 'salaires', 'Fonctionnement' => 'fonctionnement', 'Autres décaissements' => 'autres',
+                    default => self::rubriqueDeLaCategorie(CategorieDeSortie::de($c->libelle, null, $c->tiers ?? null)),
+                };
+                $this->enregistrer(['rubrique' => $rubrique] + $this->projet('charge', (int) $c->id, $estVirement ? 'VirementDeFonds' : 'ChargeSaisie', $c->date,
                     $journal, $piece, mb_substr($texte, 0, 255), $villeId, $c->site_id, $motif ? [] : [
                         $this->ligne($compte, $montant, 0, $piece.' / '.$texte, null),
                         $this->ligne($tresorerie, 0, $montant, $piece.' / '.($c->type_operation ?: 'Charge'), null),
@@ -353,9 +458,13 @@ final class GenerateurDEcritures
     {
         $avecTva = SchemaDisponible::colonne('factures', 'montant_ht');
 
-        Facture::withoutGlobalScopes()->duChiffreDAffaires()
+        $requete = Facture::withoutGlobalScopes()->duChiffreDAffaires()
             ->where('factures.entreprise_id', $this->entrepriseId)
-            ->whereBetween('factures.date', [$debut, $fin])->orderBy('factures.id')->toBase()
+            ->whereBetween('factures.date', [$debut, $fin]);
+        if ($this->horsDeLaSource('facture', $requete, 'factures.id')) {
+            return;
+        }
+        $requete->orderBy('factures.id')->toBase()
             ->chunk(500, function ($factures) use ($avecTva) {
                 foreach ($factures as $f) {
                     $ttc = Montants::unites($f->montant);
@@ -386,7 +495,7 @@ final class GenerateurDEcritures
                     }
                     $libelle = ($sens < 0 ? 'Avoir client ' : 'Facture ').$piece.' — '.($f->client ?: 'Client divers').($f->assureur ? ' (assureur '.$f->assureur.')' : '');
 
-                    $this->enregistrer($this->projet('facture', (int) $f->id, $sens < 0 ? 'AvoirVente' : 'FactureVente', $f->date,
+                    $this->enregistrer(['rubrique' => 'ventes'] + $this->projet('facture', (int) $f->id, $sens < 0 ? 'AvoirVente' : 'FactureVente', $f->date,
                         $this->compte('journal:ventes'), $piece, mb_substr($libelle, 0, 255), $villeId, $f->site_id, $lignes, $motif));
                 }
             });
@@ -395,10 +504,14 @@ final class GenerateurDEcritures
     /** Les encaissements : Débit trésorerie / Crédit 411000 + tiers du client de la facture. */
     private function encaissements(string $debut, string $fin): void
     {
+        $requete = DB::table('encaissements')->where('entreprise_id', $this->entrepriseId)
+            ->whereBetween('date', [$debut, $fin]);
+        if ($this->horsDeLaSource('encaissement', $requete)) {
+            return;
+        }
         $factures = DB::table('factures')->where('entreprise_id', $this->entrepriseId)->get(['id', 'client', 'n_facture', 'numero', 'ville_id', 'site_id'])->keyBy('id');
 
-        DB::table('encaissements')->where('entreprise_id', $this->entrepriseId)
-            ->whereBetween('date', [$debut, $fin])->orderBy('id')
+        $requete->orderBy('id')
             ->chunk(500, function ($encaissements) use ($factures) {
                 foreach ($encaissements as $e) {
                     $f = $e->facture_id ? ($factures[$e->facture_id] ?? null) : null;
@@ -407,7 +520,7 @@ final class GenerateurDEcritures
                     $piece = $f ? ($f->n_facture ?: $f->numero) : ($e->reference_origine ?: ($e->numero ?: 'ENC-'.$e->id));
                     $client = $f?->client ?: ($e->client ?: $e->autres_tiers);
 
-                    $this->enregistrer($this->reglement('encaissement', (int) $e->id, 'ReglementVente', $e->date, (string) $piece,
+                    $this->enregistrer(['rubrique' => 'encaissements'] + $this->reglement('encaissement', (int) $e->id, 'ReglementVente', $e->date, (string) $piece,
                         $e->reference_origine, $e->montant, $this->tiers->de(TiersComptables::CLIENT, $client), $compte, $journal, $motif,
                         $villeId, $e->site_id, $client));
                 }
@@ -592,19 +705,42 @@ final class GenerateurDEcritures
     {
         $empreinte = hash('sha256', json_encode([$p['nature'], (string) $p['date'], $p['journal'], $p['reference'], $p['libelle'], $p['lignes'], $p['motif']]));
 
-        $actuelle = OperationComptable::withoutGlobalScopes()->where('entreprise_id', $this->entrepriseId)
+        $actuelle = OperationComptable::withoutGlobalScopes()->with('lignes')->where('entreprise_id', $this->entrepriseId)
             ->where('source', $p['source'])->where('source_id', $p['sourceId'])
             ->where('est_contrepassation', false)->where('statut', '!=', OperationComptable::CONTREPASSEE)->first();
 
+        // Une pièce que l'IA écrit (verrou « ia », 01/12) : une seule source fait foi, la règle se tait
+        // et retire son brouillon jamais validé ni envoyé.
+        if (isset($this->tenuesParLIA[$p['source'].':'.$p['sourceId']])) {
+            if ($actuelle && $actuelle->statut_deversement === 'non_envoyee' && ! ValidationDesOperations::estAuJournal($actuelle)) {
+                $actuelle->delete();
+            }
+            $this->bilan['tenues_par_ia']++;
+
+            return;
+        }
+
+        $rubrique = $p['rubrique'] ?? null;
+        $avecRubrique = $rubrique !== null && SchemaDisponible::colonne('operations_comptables', 'rubrique');
+
         if ($actuelle && $actuelle->empreinte === $empreinte) {
+            // Une opération d'avant le 01/12 reçoit son onglet au passage : rien d'autre ne change.
+            if ($avecRubrique && $actuelle->rubrique !== $rubrique) {
+                $actuelle->forceFill(['rubrique' => $rubrique])->save();
+            }
             $this->bilan['inchangees']++;
 
             return;
         }
 
         DB::transaction(function () use ($p, $empreinte, $actuelle) {
+            $choix = [];
             if ($actuelle) {
                 if (in_array($actuelle->statut_deversement, ['non_envoyee', 'refusee'], true)) {
+                    // Les comptes choisis à la page d'imputation survivent à la régénération : une ligne
+                    // de même rang qui reçoit encore le compte proposé reprend le compte choisi.
+                    $choix = $actuelle->lignes->filter(fn ($l) => ($l->compte_propose ?? null) !== null)
+                        ->mapWithKeys(fn ($l) => [(int) $l->rang => [(string) $l->compte_propose, (string) $l->compte]])->all();
                     $actuelle->delete();
                     $this->bilan['remplacees']++;
                 } else {
@@ -612,11 +748,12 @@ final class GenerateurDEcritures
                 }
             }
 
-            $this->creer($p, $empreinte);
+            $this->creer($p, $empreinte, $choix);
         });
     }
 
-    private function creer(array $p, string $empreinte): OperationComptable
+    /** @param  array<int, array{0: string, 1: string}>  $choix  rang => [compte proposé, compte choisi] */
+    private function creer(array $p, string $empreinte, array $choix = []): OperationComptable
     {
         $operation = OperationComptable::withoutGlobalScopes()->create([
             'entreprise_id' => $this->entrepriseId,
@@ -635,14 +772,16 @@ final class GenerateurDEcritures
             'total_credit' => Montants::texte($p['credit']),
             'statut' => $p['motif'] === null ? OperationComptable::PRETE : OperationComptable::A_VERIFIER,
             'motif' => $p['motif'],
-        ]);
+        ] + (isset($p['rubrique']) && SchemaDisponible::colonne('operations_comptables', 'rubrique') ? ['rubrique' => $p['rubrique']] : []));
 
         foreach (array_values($p['lignes']) as $rang => $l) {
+            $compte = (string) $l['compte'];
+            $repris = isset($choix[$rang + 1]) && $choix[$rang + 1][0] === $compte && $l['compte_tiers'] === null;
             LigneComptable::create([
                 'operation_id' => $operation->id, 'entreprise_id' => $this->entrepriseId, 'rang' => $rang + 1,
-                'compte' => (string) $l['compte'], 'compte_tiers' => $l['compte_tiers'], 'libelle' => $l['libelle'] ?: $p['libelle'],
+                'compte' => $repris ? $choix[$rang + 1][1] : $compte, 'compte_tiers' => $l['compte_tiers'], 'libelle' => $l['libelle'] ?: $p['libelle'],
                 'debit' => Montants::texte($l['debit']), 'credit' => Montants::texte($l['credit']),
-            ]);
+            ] + ($repris ? ['compte_propose' => $compte] : []));
         }
 
         $this->bilan['creees']++;
@@ -676,7 +815,7 @@ final class GenerateurDEcritures
         ], $lignes);
 
         $p = $this->projet('ia', $propositionId, 'OperationIA', $date, $journal, (string) ($reference ?: 'IA-'.$propositionId), $libelle, null, null, $lignes);
-        $this->enregistrer($p);
+        $this->enregistrer(['rubrique' => 'ia'] + $p);
 
         return OperationComptable::withoutGlobalScopes()->where('entreprise_id', $this->entrepriseId)
             ->where('source', 'ia')->where('source_id', $propositionId)->where('est_contrepassation', false)
