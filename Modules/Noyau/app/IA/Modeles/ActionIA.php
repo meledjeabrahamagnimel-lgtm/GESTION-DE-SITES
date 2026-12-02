@@ -31,6 +31,7 @@ class ActionIA extends Model
 
     protected function casts(): array
     {
-        return ['parametres' => 'array', 'recapitulatif' => 'array', 'decide_le' => 'datetime'];
+        // `jeton_expire_le` (01/12) : la fin de validité du jeton de confirmation d'un geste fait par MCP.
+        return ['parametres' => 'array', 'recapitulatif' => 'array', 'decide_le' => 'datetime', 'jeton_expire_le' => 'datetime'];
     }
 }

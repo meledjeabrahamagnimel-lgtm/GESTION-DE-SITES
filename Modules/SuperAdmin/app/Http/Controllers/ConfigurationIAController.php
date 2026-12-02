@@ -40,10 +40,12 @@ class ConfigurationIAController extends Controller
 
     /**
      * Le connecteur MCP (30/11) s'accorde de la même façon, mais dans sa propre section : brancher
-     * Claude de l'extérieur n'est pas un usage de l'IA payé par la plateforme.
+     * Claude de l'extérieur n'est pas un usage de l'IA payé par la plateforme. `mcp.ecrire` (01/12) ouvre
+     * les outils qui modifient ; il ne sert à rien sans `mcp.utiliser`.
      */
     public const GESTES_MCP = [
-        'mcp.utiliser' => 'Connecteur MCP (Claude)',
+        'mcp.utiliser' => 'Connecteur MCP (Claude) : lire',
+        'mcp.ecrire' => 'Connecteur MCP : modifier, supprimer (gestes confirmés)',
     ];
 
     public function store(Request $request): RedirectResponse

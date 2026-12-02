@@ -63,7 +63,7 @@ Route::middleware(['auth'])->group(function () {
 
     /*
      * Liaison MCP — 30/11 : brancher Claude sur l'application (adresse du serveur, jeton personnel, mode
-     * d'emploi). Habilitation `mcp.utiliser` (le gérant au départ), vérifiée par le composant à
+     * d'emploi). Habilitation `mcp.utiliser` (personne au départ, 01/12), vérifiée par le composant à
      * l'ouverture et à chaque action ; aucun rôle à la route, comme le Rapport.
      */
     Volt::route('/liaison-mcp', 'pilotage.liaison-mcp')->name('liaison-mcp');

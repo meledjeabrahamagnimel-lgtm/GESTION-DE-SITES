@@ -7,9 +7,10 @@ use Laravel\Mcp\Request;
 use Modules\Noyau\Comptabilite\Services\AccesALaComptabilite;
 use Modules\Noyau\Entreprises\Support\HabilitationsDActions;
 use Modules\Noyau\Entreprises\Support\PerimetreSites;
+use Modules\Noyau\Mcp\Support\GestesParMcp;
 
 /**
- * Qui parle, et ce qu'il peut lire : l'entreprise, les villes et ateliers du périmètre (avec leurs
+ * Qui parle, et ce qu'il peut lire et faire : l'entreprise, les villes et ateliers du périmètre (avec leurs
  * identifiants, que les autres outils acceptent), et les lectures ouvertes. Aucune habilitation de
  * plus que `mcp.utiliser` : c'est ce qui permet à Claude de comprendre un refus.
  */
@@ -40,6 +41,10 @@ class Perimetre extends OutilDeLecture
                 'devis_et_prospections' => DevisEtProspections::ouvertA($compte),
                 'ecritures_comptables' => AccesALaComptabilite::peut($compte, 'voir'),
             ],
+            // 01/12 : les gestes que ce compte peut faire depuis Claude (mcp.ecrire et l'habilitation de chacun).
+            'gestes_ouverts' => GestesParMcp::peutEcrire($compte)
+                ? array_values(array_map(fn ($o) => $o->name(), array_filter(GestesParMcp::outils(), fn ($o) => $o->shouldRegister())))
+                : [],
             'aujourd_hui' => now()->format('Y-m-d'),
             'devise' => 'FCFA',
         ];

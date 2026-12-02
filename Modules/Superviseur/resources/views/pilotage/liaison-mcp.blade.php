@@ -14,7 +14,7 @@ use function Livewire\Volt\{computed, mount, protect, state};
 | fois, avec un bouton copier), le révoque, et lit un mode d'emploi pas à pas pour Claude Code,
 | Claude Desktop et claude.ai. »
 |
-| Ouverte à qui a `mcp.utiliser` (le gérant au départ). Le jeton ne se crée que si le connecteur est
+| Ouverte à qui a `mcp.utiliser` (personne au départ depuis le 01/12, le Super admin l'accorde). Le jeton ne se crée que si le connecteur est
 | activé pour l'entreprise : la page le dit au lieu de donner un jeton que le serveur refuserait.
 |
 | **Le secret n'est montré qu'une fois.** Il vit dans l'état du composant, le temps de l'afficher :

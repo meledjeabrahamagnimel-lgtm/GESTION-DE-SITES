@@ -15,7 +15,7 @@ use Modules\Noyau\Mcp\Modeles\JetonMcp;
  * Le connecteur MCP : qui peut s'en servir, et ses jetons — 30/11.
  *
  * **Trois verrous, dans cet ordre.** L'entreprise a le connecteur ouvert (Super admin, page IA,
- * section MCP) ; le compte a `mcp.utiliser` (le gérant au départ) ; le compte et son entreprise sont
+ * section MCP) ; le compte a `mcp.utiliser` (personne au départ, 01/12) ; le compte et son entreprise sont
  * actifs. Ils se relisent **à chaque appel**, pas à la création du jeton : retirer l'habilitation,
  * fermer l'entreprise ou désactiver le compte coupe aussitôt les jetons déjà donnés.
  *
