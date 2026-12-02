@@ -1,13 +1,13 @@
 <?php
 
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Modules\Noyau\Comptabilite\Jobs\GenererEtDeverser;
 use Modules\Noyau\Comptabilite\Modeles\OperationComptable;
 use Modules\Noyau\Comptabilite\Services\AccesALaComptabilite;
 use Modules\Noyau\Comptabilite\Services\GenerateurDEcritures;
+use Modules\Noyau\Comptabilite\Services\LancementsComptables;
 use Modules\Noyau\Comptabilite\Services\Montants;
 use Modules\Noyau\Comptabilite\Services\PiecesJustificatives;
+use Modules\Noyau\Comptabilite\Services\ValidationDesOperations;
 use Modules\Noyau\Exploitation\Modeles\LiaisonComptaflow;
 
 use function Livewire\Volt\{computed, mount, protect, state, updated};
@@ -27,6 +27,13 @@ use function Livewire\Volt\{computed, mount, protect, state, updated};
 | sous ses lignes, avec sa pièce justificative. La pagination compte des opérations, pas des
 | lignes : une opération coupée entre deux pages ne se lirait plus équilibrée.
 |
+| 01/12 — « Générer » devient la page d'imputation par opération : le moteur propose, une personne
+| valide, et ce tableau ne montre que **le journal** — les opérations validées, les contre-passations
+| et ce qui est déjà parti vers COMPTAFLOW (`ValidationDesOperations::auJournal`). L'onglet
+| « À vérifier » reste : il dit ce qui attend une donnée (la TVA lue) avant même d'être validable.
+| « Déverser » dit la vérité : liaison et opérations prêtes vérifiées au serveur avant de lancer, puis
+| le bilan réel (acceptées, refusées, motifs), l'écran se rafraîchissant tant que le travail tourne.
+|
 | Tout se décide au serveur : l'habilitation `comptabilite.*` est revérifiée dans chaque action,
 | l'entreprise vient du compte connecté, jamais du navigateur ; une TVA lue n'est acceptée que si
 | HT + TVA = TTC exact.
@@ -40,6 +47,8 @@ state([
     'ouverte' => null,
     'ht' => '',
     'tva' => '',
+    // Ce que le serveur a répondu au dernier clic sur Déverser — dit tel quel, lancé ou non.
+    'avis' => null,
     // La pagination se pilote par `$set` (`<x-pagination>`), pas par le paginateur de Livewire :
     // c'est la convention de l'application depuis le correctif du 19/11 (« gotoPage »).
     'page' => 1,
@@ -64,8 +73,13 @@ $droits = computed(fn () => collect(AccesALaComptabilite::ACTIONS)
 $operations = computed(function () {
     $recherche = trim($this->recherche);
 
-    return OperationComptable::query()->with('lignes')
-        ->where('entreprise_id', $this->entreprise())
+    $requete = OperationComptable::query()->with('lignes')->where('entreprise_id', $this->entreprise());
+    // « À vérifier » attend une donnée : ni validée ni au journal. Les autres onglets sont le journal.
+    if ($this->statut !== 'a_verifier') {
+        ValidationDesOperations::auJournal($requete);
+    }
+
+    return $requete
         ->whereYear('date_operation', $this->annee)
         ->when($this->statut === 'a_envoyer', fn ($q) => $q->where('statut', 'prete')->whereIn('statut_deversement', ['non_envoyee', 'refusee']))
         ->when($this->statut === 'refusees', fn ($q) => $q->where('statut_deversement', 'refusee'))
@@ -83,37 +97,40 @@ $operations = computed(function () {
 /** Opération => PDF joint, lien du portail FNE — lu pour la page affichée seulement. */
 $justificatifs = computed(fn () => PiecesJustificatives::pourLEcran($this->operations->getCollection()));
 
-$compteurs = computed(fn () => OperationComptable::query()->where('entreprise_id', $this->entreprise())->whereYear('date_operation', $this->annee)->toBase()
-    ->selectRaw("sum(case when statut = 'a_verifier' then 1 else 0 end) as a_verifier,
-        sum(case when statut = 'prete' and statut_deversement in ('non_envoyee','refusee') then 1 else 0 end) as a_envoyer,
-        sum(case when statut_deversement = 'acceptee' then 1 else 0 end) as acceptees,
-        sum(case when statut_deversement = 'refusee' then 1 else 0 end) as refusees")->first());
+$compteurs = computed(function () {
+    $base = fn () => OperationComptable::query()->where('entreprise_id', $this->entreprise())->whereYear('date_operation', $this->annee);
+
+    return (object) [
+        'a_verifier' => $base()->where('statut', 'a_verifier')->count(),
+        'a_envoyer' => ValidationDesOperations::auJournal($base()->where('statut', 'prete')->whereIn('statut_deversement', ['non_envoyee', 'refusee']))->count(),
+        'refusees' => $base()->where('statut_deversement', 'refusee')->count(),
+        // Les propositions prêtes qui attendent une personne, à la page d'imputation.
+        'a_valider' => ValidationDesOperations::disponible()
+            ? ValidationDesOperations::aValider($base()->where('statut', 'prete')->where('source', '!=', 'ia'))->count() : 0,
+    ];
+});
 
 $journaux = computed(fn () => OperationComptable::query()->where('entreprise_id', $this->entreprise())->whereYear('date_operation', $this->annee)
     ->distinct()->orderBy('code_journal')->pluck('code_journal')->all());
 
-$bilan = computed(fn () => Cache::get(GenererEtDeverser::cleDuBilan($this->entreprise())));
+$bilan = computed(fn () => LancementsComptables::bilan($this->entreprise()));
+// Le travail qui tourne : l'écran se rafraîchit toutes les deux secondes tant qu'il est là.
+$enCours = computed(fn () => LancementsComptables::enCours($this->entreprise()));
 
 /** La liaison COMPTAFLOW de l'entreprise, en lecture : elle se pose et se vérifie au Super admin. */
 $liaison = computed(fn () => LiaisonComptaflow::query()->where('entreprise_id', $this->entreprise())
     ->first(['statut', 'comptaflow_company_id', 'liee_le', 'dernier_deversement_le', 'dernier_message']));
 
-$generer = function () {
-    $this->garder('generer');
-    if (! GenerateurDEcritures::disponible()) {
-        $this->dispatch('annonce', texte: "La mise à jour du serveur n'est pas encore passée (migration du 24/11).");
-
-        return;
-    }
-    $annee = max(2000, min(2100, (int) $this->annee));
-    GenererEtDeverser::dispatch($this->entreprise(), $annee.'-01-01', $annee.'-12-31', false);
-    $this->dispatch('annonce', ton: 'succes', texte: 'Génération de '.$annee.' lancée : le bilan s’affiche à son retour.');
-};
-
+/**
+ * Déverser : le serveur vérifie la liaison et compte les opérations prêtes **avant** de lancer, et
+ * répond ce qui est vrai (`LancementsComptables`) — rien n'est lancé sans liaison ni écriture.
+ */
 $deverser = function () {
     $this->garder('deverser');
-    GenererEtDeverser::dispatch($this->entreprise(), null, null, true);
-    $this->dispatch('annonce', ton: 'succes', texte: 'Déversement vers COMPTAFLOW lancé.');
+    $r = LancementsComptables::lancerLeDeversement(auth()->user());
+    $this->avis = $r['message'];
+    unset($this->bilan, $this->enCours, $this->compteurs, $this->operations);
+    $r['lance'] ? $this->dispatch('annonce', ton: 'succes', texte: $r['message']) : $this->dispatch('annonce', texte: $r['message']);
 };
 
 $ouvrir = function (int $id) {
@@ -186,29 +203,29 @@ $lireLaTva = function () {
         <div class="carte" style="display:flex; gap:12px; flex-wrap:wrap; align-items:end; margin-bottom:16px;">
             <label>Exercice<br><input type="number" wire:model.live="annee" class="champ" style="width:100px;" min="2000" max="2100"></label>
             @if ($this->droits['generer'])
-                <button type="button" wire:click="generer" class="bouton">Générer les écritures de {{ $annee }}</button>
+                {{-- « Générer » est désormais la page d'imputation : proposer, choisir les comptes, valider. --}}
+                <a href="{{ route('ecritures.imputation') }}" wire:navigate class="bouton">Générer / imputer les opérations de {{ $annee }}</a>
             @endif
             @if ($this->droits['deverser'])
-                <button type="button" wire:click="deverser" class="bouton bouton-secondaire">Déverser vers COMPTAFLOW</button>
+                <button type="button" wire:click="deverser" wire:loading.attr="disabled" class="bouton bouton-secondaire" @disabled($this->enCours)>Déverser vers COMPTAFLOW</button>
+            @endif
+            @if ($this->droits['generer'] && ValidationDesOperations::disponible())
+                <a href="{{ route('ecritures.lettrage') }}" wire:navigate class="bouton bouton-secondaire">Lettrage</a>
             @endif
             <a href="{{ route('ecritures.parametrage') }}" wire:navigate class="bouton bouton-secondaire">Paramétrage des comptes</a>
             @if ($this->droits['imputer_ia'])
                 <a href="{{ route('ecritures.assistant') }}" wire:navigate class="bouton bouton-secondaire">Assistant IA</a>
             @endif
-            @if ($this->bilan)
-                <span style="font-size:12px; color:#4B4E55;">
-                    Dernier passage {{ $this->bilan['termine_le'] ?? '' }} :
-                    @isset($this->bilan['generation'])
-                        {{ $this->bilan['generation']['creees'] }} créée(s), {{ $this->bilan['generation']['inchangees'] }} inchangée(s),
-                        {{ $this->bilan['generation']['contrepassees'] }} contre-passée(s), {{ $this->bilan['generation']['a_verifier'] }} à vérifier.
-                    @endisset
-                    @isset($this->bilan['deversement'])
-                        {{ $this->bilan['deversement']['message'] ?? ($this->bilan['deversement']['acceptees'].' acceptée(s), '.$this->bilan['deversement']['refusees'].' refusée(s)') }}
-                        @if (! empty($this->bilan['deversement']['justificatifs'])) · {{ $this->bilan['deversement']['justificatifs'] }} justificatif(s) envoyé(s) @endif
-                    @endisset
-                </span>
-            @endif
         </div>
+
+        @include('comptabilite::comptabilite.partiels.bilan-du-passage', ['avis' => $avis, 'enCours' => $this->enCours, 'bilan' => $this->bilan])
+
+        @if ((int) ($this->compteurs->a_valider ?? 0) > 0)
+            <div class="carte" style="margin-bottom:12px; border-left:3px solid #2563EB; font-size:12.5px;">
+                <b>{{ (int) $this->compteurs->a_valider }}</b> opération(s) proposée(s) attendent leur validation : elles n'entrent au journal, et ne partent vers COMPTAFLOW, qu'une fois validées.
+                <a href="{{ route('ecritures.imputation') }}" wire:navigate>Imputer et valider →</a>
+            </div>
+        @endif
 
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
             @foreach (['a_verifier' => 'À vérifier', 'a_envoyer' => 'Prêtes à envoyer', 'refusees' => 'Refusées par COMPTAFLOW', 'prete' => 'Toutes les prêtes', 'contrepassee' => 'Contre-passées'] as $cle => $nom)
@@ -300,7 +317,7 @@ $lireLaTva = function () {
                             </tr>
                         </tbody>
                     @empty
-                        <tbody><tr><td colspan="9" style="color:#6B6E76;">Aucune écriture ici. Lancez la génération de l'exercice.</td></tr></tbody>
+                        <tbody><tr><td colspan="9" style="color:#6B6E76;">Aucune écriture ici. Les opérations entrent au journal une fois validées à la page d'imputation.</td></tr></tbody>
                     @endforelse
                 </table>
             </div>

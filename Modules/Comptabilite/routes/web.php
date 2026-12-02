@@ -38,6 +38,11 @@ Route::middleware(['auth'])->group(function () {
     Volt::route('/ecritures-comptables/assistant-ia', 'comptabilite.ecritures-assistant')->name('ecritures.assistant');
     // L'ancienne adresse sert la même page : les favoris et les liens déjà envoyés restent bons.
     Volt::route('/ecritures-comptables/imputations-ia', 'comptabilite.ecritures-assistant')->name('ecritures.imputations');
+    // L'imputation par opération — 01/12 : « Générer » devient cette page ; proposer, choisir les
+    // comptes, valider. Rien n'entre au journal sans validation.
+    Volt::route('/ecritures-comptables/imputation', 'comptabilite.ecritures-imputation')->name('ecritures.imputation');
+    // Le lettrage simple — 01/12 : règlement ↔ facture d'un même tiers, montants égaux au centime.
+    Volt::route('/ecritures-comptables/lettrage', 'comptabilite.ecritures-lettrage')->name('ecritures.lettrage');
     // Le journal des écritures générées, la TVA à lire et le déversement vers COMPTAFLOW — 24/11.
     Volt::route('/ecritures-comptables', 'comptabilite.ecritures')->name('ecritures.index');
     // La pièce justificative d'une opération : l'ouvrir, en joindre le PDF — 25/11.

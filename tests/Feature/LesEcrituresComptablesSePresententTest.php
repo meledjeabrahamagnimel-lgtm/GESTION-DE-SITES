@@ -113,7 +113,8 @@ class LesEcrituresComptablesSePresententTest extends TestCase
         Bus::fake();
         Volt::actingAs($caissier)->test('comptabilite.ecritures')->assertDontSee('Déverser vers COMPTAFLOW')
             ->call('deverser')->assertForbidden();
-        Volt::actingAs($caissier)->test('comptabilite.ecritures')->call('generer')->assertForbidden();
+        // « Générer » est la page d'imputation depuis le 01/12 : proposer y demande `generer`.
+        Volt::actingAs($caissier)->test('comptabilite.ecritures-imputation')->call('proposerToutLaPeriode')->assertForbidden();
         Bus::assertNotDispatched(GenererEtDeverser::class);
         $this->actingAs($caissier)->get(route('ecritures.imputations'))->assertForbidden();
     }
@@ -291,9 +292,11 @@ class LesEcrituresComptablesSePresententTest extends TestCase
         ]);
     }
 
+    /** Générer, puis valider ce qui est prêt — depuis le 01/12, seul le validé est au journal et part. */
     private function generer(): void
     {
         (new GenerateurDEcritures($this->e->id))->generer('2026-01-01', '2026-12-31');
+        OperationComptable::withoutGlobalScopes()->where('statut', 'prete')->update(['validee_le' => now()]);
     }
 
     private function compte(string $role, string $nom, ?Entreprise $entreprise = null): User
