@@ -30,7 +30,8 @@ use Modules\Noyau\Imports\Modeles\FactureFournisseur;
  */
 final class AgentDeLApplication implements AgentIA
 {
-    private const LECTURES_PROPRES = ['pieces_fournisseurs', 'prospections_sans_devis', 'objectifs', 'clients_recouvrement', 'factures_tva_a_lire'];
+    // Publiques depuis le 01/12 : le connecteur MCP lit les mêmes lignes pour désigner celle d'un geste (`Mcp\Outils\LirePourAgir`).
+    public const LECTURES_PROPRES = ['pieces_fournisseurs', 'prospections_sans_devis', 'objectifs', 'clients_recouvrement', 'factures_tva_a_lire'];
 
     public function __construct(private readonly User $compte) {}
 
@@ -119,7 +120,8 @@ final class AgentDeLApplication implements AgentIA
         return 'Outil inconnu : '.$nom;
     }
 
-    private function lire(string $nom, array $a): mixed
+    /** Ce que les gestes ont besoin de lire ; chaque lecture borne au compte (entreprise, périmètre, habilitation). */
+    public function lire(string $nom, array $a): mixed
     {
         $limite = min(max((int) ($a['limite'] ?? 30) ?: 30, 1), 80);
 

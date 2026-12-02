@@ -419,7 +419,7 @@ class MenuNavigation
             $onglets[] = ['label' => 'Rapport', 'route' => 'rapport', 'actifPattern' => 'rapport'];
         }
 
-        // La liaison MCP (30/11), à côté du Rapport : pour qui a `mcp.utiliser` — le gérant au départ.
+        // La liaison MCP (30/11), à côté du Rapport : pour qui a `mcp.utiliser`, que le Super admin accorde (personne au départ, 01/12).
         if (HabilitationsDActions::accorde(auth()->user(), 'mcp', 'utiliser')) {
             $onglets[] = ['label' => 'Liaison MCP', 'route' => 'liaison-mcp', 'actifPattern' => 'liaison-mcp'];
         }

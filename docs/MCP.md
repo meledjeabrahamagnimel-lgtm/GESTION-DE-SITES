@@ -1,15 +1,20 @@
 # Le connecteur MCP — brancher Claude sur GESTION-DE-SITES
 
-*Écrit le 30/11/2026, branche `mcp-connecteur` (point 16 du plan général).*
+*Écrit le 30/11/2026, branche `mcp-connecteur` (point 16 du plan général). Complété le 01/12/2026
+(branche `rapport-conformite-et-mcp-ecriture`) : le connecteur agit, et personne ne l'a d'office.*
 
 ## 1. Ce que c'est
 
 Un **serveur MCP** (Model Context Protocol) dans l'application. Claude — Claude Code dans un
 terminal, Claude Desktop, ou claude.ai dans le navigateur — s'y branche et peut alors **lire** les
 données de l'application pour répondre : « quel est le CA de la semaine par ville ? », « qui nous
-doit le plus ? », « quelles charges ont monté ce mois-ci ? ».
+doit le plus ? », « quelles charges ont monté ce mois-ci ? » ; et, pour qui a `mcp.ecrire`,
+**agir** : supprimer une pièce importée, corriger un client, mettre à jour un objectif, confirmer des
+écritures proposées (§ 8, « Écrire depuis Claude »).
 
-- **Lecture seule.** Aucun outil ne crée, ne modifie ni ne supprime quoi que ce soit.
+- **Lire et agir, sur habilitation.** `mcp.utiliser` ouvre la lecture, `mcp.ecrire` les gestes ;
+  personne n'a l'un ni l'autre au départ, pas même le gérant (01/12 : « il doit l'avoir sur
+  habilitation »).
 - **Avec le compte de la personne.** Chaque appel porte un jeton qui désigne un compte ; Claude lit
   exactement ce que ce compte lit à l'écran : son entreprise, son périmètre (villes, ateliers, y
   compris ceux qu'il a quittés), ses habilitations. Une ville hors périmètre est **refusée**, jamais
@@ -27,6 +32,7 @@ doit le plus ? », « quelles charges ont monté ce mois-ci ? ».
 | `charges` | charges sans doublon (caisse, saisies, suivi, FNE), classement, fournisseurs, lignes | `rapport.voir` |
 | `devis_et_prospections` | devis émis, transformés, taux, par activité ; prospections | rôles des pages Devis / Prospects |
 | `ecritures_comptables` | opérations et lignes du journal comptable, totaux | `comptabilite.voir` |
+| `lire_pour_agir` | les lignes que les gestes désignent (pièces, prospections, objectifs, clients, factures à TVA non lue, écritures proposées), avec leur identifiant | `mcp.ecrire` + l'habilitation du geste concerné |
 
 Les outils du rapport prennent la même période que la page Rapport : `exercice`, `semaine` (du
 jeudi au mercredi, désignée par n'importe quel jour), `mois` (AAAA-MM) ou `dates` (du … au …), et
@@ -48,9 +54,10 @@ exacte, calculée sur `APP_URL` : il faut donc que `APP_URL` soit l'adresse publ
 
 1. **Le connecteur est ouvert pour l'entreprise** — Super admin › Intelligence artificielle ›
    section 5 « MCP » › *Activer*. Fermé par défaut.
-2. **Le compte a l'habilitation `mcp.utiliser`** — le gérant l'a au départ, et lui seul ; le Super
-   admin l'accorde à un rôle ou à un compte, entreprise par entreprise (même section), ou dans
-   Maintenance › Habilitations.
+2. **Le compte a l'habilitation `mcp.utiliser`** : personne ne l'a au départ, pas même le gérant
+   (depuis le 01/12) ; le Super admin l'accorde à un rôle ou à un compte, entreprise par entreprise
+   (même section), ou dans Maintenance › Habilitations. **`mcp.ecrire`** s'accorde de la même façon
+   et ouvre en plus les gestes (§ 8).
 3. **Le compte et son entreprise sont actifs.**
 
 Les trois se relisent **à chaque appel** : fermer le connecteur, retirer l'habilitation ou
@@ -197,8 +204,8 @@ Super admin › Intelligence artificielle, en bas de page :
   dates, dernier appel et son adresse IP — jamais le secret — et **Révoquer** ;
 - les **connexions OAuth** (claude.ai) encore ouvertes, et **Révoquer** (jetons d'accès et de
   rafraîchissement) ;
-- **qui peut s'en servir** : `mcp.utiliser`, accordé ou retiré à un rôle ou à un compte, pour cette
-  entreprise.
+- **qui peut s'en servir** : `mcp.utiliser` (lire) et `mcp.ecrire` (agir), accordés ou retirés à un
+  rôle ou à un compte, pour cette entreprise (deux cases à cocher, « Usage »).
 
 Chaque geste est un vrai POST, revérifié côté serveur, et laisse une ligne au journal d'activité.
 
@@ -209,7 +216,8 @@ Chaque geste est un vrai POST, revérifié côté serveur, et laisse une ligne a
 | `routes/ai.php` | la route `/mcp/gestion` et les routes OAuth de `laravel/mcp` |
 | `app/Http/Middleware/AuthentifierLeConnecteurMcp.php` | jeton personnel ou OAuth → compte, entreprise, trois verrous |
 | `Modules/Noyau/app/Mcp/ServeurGestion.php` | le serveur et ses instructions |
-| `Modules/Noyau/app/Mcp/Outils/*` | les sept outils (base commune `OutilDeLecture`) |
+| `Modules/Noyau/app/Mcp/Outils/*` | les outils de lecture (base commune `OutilDeLecture`), `LirePourAgir`, et `GesteParMcp` (un outil par geste) |
+| `Modules/Noyau/app/Mcp/Support/GestesParMcp.php` | les gestes : catalogue, deux temps, jeton de confirmation, trace |
 | `Modules/Noyau/app/Mcp/Support/ConnecteurMcp.php` | verrous, création / révocation des jetons, OAuth |
 | `Modules/Noyau/app/Mcp/Modeles/JetonMcp.php` | le jeton (empreinte seule) |
 | `Modules/Superviseur/resources/views/pilotage/liaison-mcp.blade.php` | la page Liaison MCP |
@@ -217,8 +225,77 @@ Chaque geste est un vrai POST, revérifié côté serveur, et laisse une ligne a
 | `resources/views/mcp/autoriser.blade.php` | l'écran « Autoriser » d'OAuth |
 | `config/mcp.php`, `config/auth.php` (garde `mcp-oauth`) | réglages |
 | `tests/Feature/LeConnecteurMcpTest.php` | les épreuves, OAuth de bout en bout compris |
+| `tests/Feature/LeConnecteurMcpAgitTest.php` | les gestes : visibles sur habilitation, deux temps, jeton réutilisé ou expiré refusé |
 
-Pour ajouter un outil : une classe dans `Modules/Noyau/app/Mcp/Outils/` qui étend
+Pour ajouter un outil de lecture : une classe dans `Modules/Noyau/app/Mcp/Outils/` qui étend
 `OutilDeLecture` (ou `LectureDuRapport`), avec `autorise()` et `lire()`, puis l'inscrire dans
-`ServeurGestion::$tools`. Un outil qui **écrit** est une autre décision (point 17 du plan) : il
-demandera sa propre habilitation et une confirmation.
+`ServeurGestion::$tools`. Pour un outil qui **écrit** : § 8.
+
+## 8. Écrire depuis Claude (01/12)
+
+Le propriétaire : « pourquoi en lecture seule ? le but était l'accès total : modification, édition,
+suppression ». Le connecteur fait donc **les gestes du module Assistant** et ceux des **propositions
+d'écritures**, par les mêmes classes (`ActionConfirmable`), donc avec les mêmes contrôles qu'à
+l'écran. Rien n'est réécrit à côté.
+
+### Les gestes
+
+| Outil | Écran d'origine | Habilitation du geste (en plus de `mcp.utiliser` et `mcp.ecrire`) | Temps |
+|---|---|---|---|
+| `supprimer_piece_importee` | Fournisseurs, bouton Supprimer | `pieces_fournisseurs.supprimer` | deux |
+| `corriger_client` | Recouvrement › Fusion / correction | `tiers_recouvrement.corriger` | deux |
+| `modifier_objectif` | Objectifs mensuels | rôle gérant | deux |
+| `enregistrer_tva_lue` | Écritures, TVA lue | `comptabilite.lire_tva` | deux |
+| `confirmer_ecriture_proposee` | Écritures › Propositions IA, Confirmer | `comptabilite.generer` | deux |
+| `relier_prospection_devis` | Correspondances | celle de l'écran | un |
+| `proposer_ecritures` | assistant des Écritures | `comptabilite.imputer_ia` | un |
+| `rejeter_ecriture_proposee` | Écritures › Propositions IA, Rejeter | `comptabilite.generer` ou `imputer_ia` | un |
+
+`lire_pour_agir` donne les identifiants que ces gestes demandent (`piece_id`, `objectif_id`,
+`proposition_id`…), par les lectures du module Assistant, bornées au compte.
+
+### Ce qui est vérifié
+
+- **Visible seulement si** : connecteur ouvert, `mcp.utiliser`, `mcp.ecrire`, **et** l'habilitation que
+  l'écran du geste demanderait. Sinon l'outil n'est pas dans la liste, et l'appeler est refusé.
+- **À chaque appel**, tout est relu au serveur : les trois verrous, l'habilitation du geste, puis
+  `preparer()` relit la ligne dans l'entreprise et le périmètre du compte (une ligne d'une autre
+  entreprise « n'existe pas »), avec les verrous de l'écran (tranches croissantes, pièce réglée
+  intouchable, HT + TVA = TTC…).
+
+### Deux temps pour ce qui efface ou réécrit
+
+1. Claude appelle l'outil **sans** `confirmation` : rien n'est écrit. Il reçoit `avant_apres`, un
+   `avertissement` éventuel et un jeton `confirmation` (`gds_ok_…`).
+2. Il montre l'aperçu à la personne. Si elle confirme, il rappelle **le même outil** avec
+   `confirmation=<jeton>` : le serveur rejoue les contrôles et exécute **les paramètres de l'aperçu**
+   (ceux du second appel sont ignorés).
+
+Le jeton est **à usage unique** (passage atomique « proposée » → « en cours »), **court**
+(`GestesParMcp::MINUTES`, 10 minutes), lié **au compte et au geste** de l'aperçu, et gardé en
+empreinte SHA-256 seulement. Réutilisé, expiré, inventé ou pris pour un autre geste : refusé.
+
+Un geste qui n'efface ni ne réécrit (`GestesParMcp::EN_UN_TEMPS`) s'exécute au premier appel ; tout
+autre geste passe en deux temps, par défaut.
+
+### La trace
+
+Chaque geste est une ligne de `actions_ia` (module `mcp`, client, statut, résultat) et une ligne du
+journal d'activité : « MCP : *titre du geste*, par MCP (jeton « Portable »), compte *Nom* », ou
+« OAuth « Claude » » pour claude.ai.
+
+### Mise en place
+
+Une migration additive du 01/12 (`actions_ia.jeton_empreinte`, `jeton_expire_le`, `client_mcp`) :
+`php artisan app:deployer`. Tant qu'elle n'est pas passée, les gestes n'apparaissent pas ; la lecture
+continue. Puis Super admin › IA › MCP : cocher « Connecteur MCP : modifier, supprimer » pour le rôle
+ou le compte voulu. **Attention** : depuis le 01/12, le gérant n'a plus `mcp.utiliser` d'office ; il
+faut le lui accorder (rôle ou compte) pour que ses jetons continuent de répondre.
+
+### Ajouter un geste
+
+Un geste inscrit dans `ActionsConfirmables::CATALOGUE['assistant']` devient **aussi** un outil MCP,
+sans rien écrire de plus (`GestesParMcp::catalogue()`), en deux temps par défaut. S'il n'efface ni ne
+réécrit rien, l'ajouter à `GestesParMcp::EN_UN_TEMPS`. S'il désigne une ligne que `lire_pour_agir`
+ne sait pas lire, ajouter la lecture (`LirePourAgir::LECTURES`, et `AgentDeLApplication::lire`).
+Voir aussi `docs/ASSISTANT-IA-ACTIONS.md`.

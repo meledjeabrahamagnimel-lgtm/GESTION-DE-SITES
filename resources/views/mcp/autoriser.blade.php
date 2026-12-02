@@ -20,7 +20,14 @@
         <ul style="margin:0;padding-left:18px;font-size:13.5px;line-height:1.6;">
             <li>lire le rapport, le chiffre d'affaires, les impayés, les charges, les devis et les écritures comptables
                 <b>que votre compte lit déjà</b>, dans votre périmètre ;</li>
-            <li>rien modifier : le connecteur est en lecture seule.</li>
+            @if (\Modules\Noyau\Mcp\Support\GestesParMcp::peutEcrire($user))
+                {{-- 01/12 : avec `mcp.ecrire`, le connecteur agit aussi ; on le dit avant que la personne autorise. --}}
+                <li>faire, à votre place, les gestes que votre compte peut faire (supprimer une pièce importée, corriger un client,
+                    mettre à jour un objectif, recopier une TVA lue, confirmer des écritures proposées) ; un geste qui efface ou
+                    réécrit se montre d'abord « avant → après » et ne s'exécute qu'à la confirmation.</li>
+            @else
+                <li>rien modifier : ce compte n'a pas l'habilitation d'agir par le connecteur (mcp.ecrire).</li>
+            @endif
         </ul>
         @if ($retour)
             <p style="margin:8px 0 0;font-size:12px;color:var(--th-gris,#6B6E76);word-break:break-all;">Vous reviendrez ensuite sur {{ $retour }}</p>

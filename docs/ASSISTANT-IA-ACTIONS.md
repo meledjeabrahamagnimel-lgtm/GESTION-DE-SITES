@@ -58,3 +58,34 @@ Aucune action sans confirmation humaine. Le chemin est toujours le même :
 | `enregistrer_tva_lue` | Écritures, TVA lue | `comptabilite.lire_tva` | `TvaLueSurLaFacture` |
 
 Toutes demandent en plus `assistant.utiliser` et `assistant.agir` (domaine `assistant`).
+
+## Le même geste, depuis Claude (MCP, 01/12)
+
+Une action inscrite dans `ActionsConfirmables::CATALOGUE['assistant']` devient **automatiquement**
+un outil du connecteur MCP (`Modules/Noyau/app/Mcp/Support/GestesParMcp.php`), enveloppé par
+`Mcp\Outils\GesteParMcp` : même `nom()`, même `description()`, même schéma `parametres()`, même
+`autorisee()`, `preparer()` et `executer()`. Il n'y a rien à réécrire, et c'est voulu : un geste ne
+doit avoir qu'une règle.
+
+Ce qui change, côté MCP :
+
+1. **Les habilitations** : `mcp.utiliser` et `mcp.ecrire` (personne au départ) remplacent
+   `assistant.utiliser` et `assistant.agir` ; l'habilitation propre du geste (`autorisee()`) reste
+   exigée.
+2. **La confirmation** : il n'y a pas d'écran où cliquer. Le premier appel rend le récapitulatif de
+   `preparer()` et un jeton à usage unique, valable dix minutes ; le second, qui le rend, exécute.
+3. **La trace** : « MCP : … , par MCP (client X), compte Y », au lieu de « par l'assistant, confirmé
+   par X ».
+
+Quand on ajoute une action :
+
+- si elle **n'efface ni ne réécrit** rien (elle remplit une case vide, elle crée une proposition),
+  l'ajouter à `GestesParMcp::EN_UN_TEMPS` ; sinon ne rien faire : elle passera en deux temps ;
+- si Claude doit trouver la ligne, ajouter sa lecture à `AgentDeLApplication::lire()` **et** à
+  `Mcp\Outils\LirePourAgir::LECTURES` (avec le geste qui la justifie) ;
+- écrire l'épreuve MCP à côté de celle de l'Assistant (voir `LeConnecteurMcpAgitTest`) : invisible
+  sans `mcp.ecrire`, aperçu sans écriture, exécution au jeton, jeton réutilisé ou expiré refusé.
+
+Les gestes des propositions d'écritures (`ProposerDesEcritures`, `ConfirmerUneEcritureProposee`,
+`RejeterUneEcritureProposee`) sont des `ActionConfirmable` de `IA/Actions` inscrits seulement dans
+`GestesParMcp::ECRITURES` : l'écran Écritures garde ses boutons.

@@ -35,8 +35,11 @@ use Tests\TestCase;
  * - Alpha, connecteur activé : Abidjan et Bouaké, un atelier chacune ; une facture de
  *   1 701 234 567,25 F à Abidjan (le montant ne doit pas être arrondi) et 50 000 F à Bouaké.
  * - Bêta, connecteur activé aussi : une facture de 999 999 F à Korhogo, qu'Alpha ne doit jamais voir.
- * - Le gérant d'Alpha (rapport.voir accordé) ; un superviseur de Bouaké (rapport.voir accordé,
- *   mcp.utiliser accordé à son compte) ; un caissier sans mcp.utiliser.
+ * - Le gérant d'Alpha (rapport.voir et, depuis le 01/12, mcp.utiliser accordés à son compte : il ne
+ *   l'a plus d'office) ; un superviseur de Bouaké (rapport.voir accordé, mcp.utiliser accordé à son
+ *   compte) ; un caissier sans mcp.utiliser.
+ *
+ * Les gestes (mcp.ecrire, deux temps) ont leurs épreuves dans `LeConnecteurMcpAgitTest`.
  */
 class LeConnecteurMcpTest extends TestCase
 {
@@ -91,7 +94,9 @@ class LeConnecteurMcpTest extends TestCase
         foreach ([$this->gerant, $this->superviseurBouake] as $c) {
             HabilitationAction::query()->create(['domaine' => 'rapport', 'action' => 'voir', 'role' => null, 'user_id' => $c->id, 'accorde' => true]);
         }
-        HabilitationAction::query()->create(['domaine' => 'mcp', 'action' => 'utiliser', 'role' => null, 'user_id' => $this->superviseurBouake->id, 'accorde' => true]);
+        foreach ([$this->gerant, $this->superviseurBouake] as $c) {
+            HabilitationAction::query()->create(['domaine' => 'mcp', 'action' => 'utiliser', 'role' => null, 'user_id' => $c->id, 'accorde' => true]);
+        }
         HabilitationsDActions::oublier();
 
         $this->facture($this->alpha, $abj, 1_701_234_567.25);
@@ -138,6 +143,23 @@ class LeConnecteurMcpTest extends TestCase
         [, $expire] = ConnecteurMcp::generer($this->gerant, 'Court', 30);
         Carbon::setTestNow('2027-01-10 10:00:00');
         $this->appeler($expire, 'tools/list')->assertStatus(401);
+    }
+
+    public function test_le_gerant_n_a_plus_le_connecteur_d_office(): void
+    {
+        // 01/12, le propriétaire : « il doit l'avoir sur habilitation ». Sans ligne, ni serveur, ni page, ni menu.
+        $this->assertSame([], HabilitationsDActions::DOMAINES['mcp']['actions']['utiliser']['defaut']);
+        $this->assertSame([], HabilitationsDActions::DOMAINES['mcp']['actions']['ecrire']['defaut']);
+
+        [, $clair] = ConnecteurMcp::generer($this->gerant, 'Portable', 90);
+        HabilitationAction::query()->where('user_id', $this->gerant->id)->where('domaine', 'mcp')->delete();
+
+        $this->appeler($clair, 'tools/list')->assertStatus(403)->assertJsonPath('error_description', fn ($m) => str_contains($m, 'mcp.utiliser'));
+
+        $this->actingAs($this->gerant);
+        app(PermissionRegistrar::class)->setPermissionsTeamId($this->alpha->id);
+        $this->get(route('liaison-mcp'))->assertForbidden();
+        $this->assertNotContains('Liaison MCP', array_column(\Modules\Noyau\Commun\Services\MenuNavigation::pour($this->gerant), 'label'));
     }
 
     public function test_entreprise_fermee_ou_compte_sans_habilitation_sont_refuses(): void
@@ -307,7 +329,7 @@ class LeConnecteurMcpTest extends TestCase
         $this->assertSame(0, JetonMcp::query()->withoutGlobalScopes()->count());
     }
 
-    public function test_le_gerant_voit_l_onglet_liaison_mcp_et_pas_le_caissier(): void
+    public function test_le_gerant_habilite_voit_l_onglet_liaison_mcp_et_pas_le_caissier(): void
     {
         $this->actingAs($this->gerant);
         app(PermissionRegistrar::class)->setPermissionsTeamId($this->alpha->id);

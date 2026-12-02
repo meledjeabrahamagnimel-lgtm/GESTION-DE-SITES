@@ -379,7 +379,10 @@ with(function () {
     <div class="carte" style="margin-bottom:16px;">
         <p class="ia-aide">
             Le connecteur MCP laisse Claude (Claude Code, Claude Desktop, claude.ai) <b>lire</b> l'application avec le compte de la personne,
-            dans son périmètre et selon ses habilitations ; il n'écrit rien. Adresse : <code>{{ $mcpAdresse }}</code>.
+            dans son périmètre et selon ses habilitations, et, avec <code>mcp.ecrire</code>, <b>agir</b> : les gestes de l'Assistant
+            (supprimer une pièce importée, corriger un client, objectif, TVA lue…) et les propositions d'écritures, chacun avec sa
+            propre habilitation et, s'il efface ou réécrit, en deux temps (aperçu puis confirmation). Personne ne l'a au départ, pas
+            même le gérant. Adresse : <code>{{ $mcpAdresse }}</code>.
             Chacun crée son jeton sur sa page <b>Liaison MCP</b> ; on ne voit ici que le nom et le début des jetons, jamais leur secret.
             OAuth pour claude.ai : <b>{{ $mcpOauth ? 'servi' : 'non servi (clés Passport absentes, voir docs/MCP.md)' }}</b>.
         </p>
@@ -473,7 +476,7 @@ with(function () {
                     </table>
                 </div>
 
-                {{-- Qui peut s'en servir : `mcp.utiliser`, le gérant au départ — même règle que la section 4. --}}
+                {{-- Qui peut s'en servir : `mcp.utiliser` (lire) et `mcp.ecrire` (agir), personne au départ (01/12) ; même règle que la section 4. --}}
                 @foreach ($mcpGestes as $geste => $g)
                     <p style="margin:0 0 6px;font-size:13px;"><b>{{ $g['libelle'] }}</b> <span style="font-size:11px;color:#9A9DA5;">{{ $geste }}</span> chez {{ $entreprises[$entrepriseId] }} :</p>
                     <div style="font-size:12px;margin-bottom:10px;">
@@ -513,7 +516,6 @@ with(function () {
                     @csrf
                     <input type="hidden" name="entreprise_id" value="{{ $entrepriseId }}">
                     <input type="hidden" name="section" value="mcp">
-                    <input type="hidden" name="gestes[]" value="mcp.utiliser">
                     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
                         <div>
                             <label class="ia-libelle" for="mcp-sens">Connecteur MCP</label>
@@ -539,6 +541,16 @@ with(function () {
                                     <option value="{{ $c->id }}">{{ $c->name }} — {{ $c->email }}</option>
                                 @endforeach
                             </select>
+                        </div>
+                        <div>
+                            <span class="ia-libelle">Usage</span>
+                            <div style="display:flex;gap:12px;flex-wrap:wrap;min-height:34px;align-items:center;">
+                                @foreach ($mcpGestes as $geste => $g)
+                                    <label style="display:flex;gap:6px;align-items:center;font-size:13px;">
+                                        <input type="checkbox" name="gestes[]" value="{{ $geste }}"> {{ $g['libelle'] }}
+                                    </label>
+                                @endforeach
+                            </div>
                         </div>
                         <button type="submit" class="bouton">Enregistrer</button>
                     </div>

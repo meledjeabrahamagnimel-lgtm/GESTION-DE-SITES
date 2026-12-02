@@ -29,7 +29,8 @@ use Throwable;
  * les ateliers lus sortent de `PerimetreSites`, comme sur les écrans.
  *
  * **Rien n'écrit.** Aucun outil de cette famille ne crée, ne modifie ni ne supprime une ligne de
- * gestion ; leurs annotations le disent au client (`readOnlyHint`).
+ * gestion ; leurs annotations le disent au client (`readOnlyHint`). Les gestes sont une autre
+ * famille (`GesteParMcp`, 01/12), avec ses propres verrous.
  */
 abstract class OutilDeLecture extends Tool
 {

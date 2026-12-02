@@ -7,6 +7,7 @@ use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Modules\Noyau\Mcp\Support\ConnecteurMcp;
 use Spatie\Permission\PermissionRegistrar;
 use Symfony\Component\HttpFoundation\Response;
@@ -71,6 +72,9 @@ class AuthentifierLeConnecteurMcp
             ConnecteurMcp::noterLUtilisation($jeton, $request->ip());
         }
 
+        // Le client qui parle, pour la trace d'un geste (01/12) : « par MCP (client X), compte Y ».
+        $request->attributes->set('mcp_client', $jeton !== null ? 'jeton « '.$jeton->nom.' »' : 'OAuth « '.$this->clientOAuth($compte).' »');
+
         return $next($request);
     }
 
@@ -89,6 +93,19 @@ class AuthentifierLeConnecteurMcp
         }
 
         return $compte instanceof User && $compte->tokenCan('mcp:use') ? $compte : null;
+    }
+
+    /** Le nom du client OAuth (claude.ai s'enregistre sous « Claude ») ; à défaut, son identifiant. */
+    private function clientOAuth(User $compte): string
+    {
+        try {
+            $client = (string) ($compte->token()?->oauth_client_id ?? '');
+        } catch (Throwable) {
+            return 'client OAuth';
+        }
+
+        return $client === '' ? 'client OAuth'
+            : (string) (DB::table('oauth_clients')->where('id', $client)->value('name') ?: $client);
     }
 
     private function refuser(int $statut, string $message): JsonResponse
