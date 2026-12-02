@@ -89,13 +89,13 @@ class UnAvoirSoldeSaFactureAuRecouvrementTest extends TestCase
         $this->assertNotContains($facture->id, $ouvertes->pluck('id')->all());
         $this->assertSame(400_000, Recouvrement::kpis($ouvertes, now())['reste']);
 
-        // L'annuaire et la balance : le tiers est à zéro, pas à un million.
+        // L'annuaire et l'extrait (toutes les factures, soldées comprises) : depuis le 01/12, la
+        // facture avoirée n'y figure plus du tout, ni son avoir — « le but est d'enlever les
+        // factures avoirées du recouvrement du client » (le propriétaire, en ligne).
         $annuaire = Recouvrement::annuaireDesTiers(now())->keyBy('tiers');
-        $this->assertSame(0, $annuaire['AXA']['reste']);
-        $this->assertSame(0, $annuaire['AXA']['ouvertes']);
-
-        // L'extrait du client (toutes les factures) : celle-ci se lit soldée.
-        $this->assertSame(0, Recouvrement::reste(Recouvrement::factures()->firstWhere('id', $facture->id)));
+        $this->assertArrayNotHasKey('AXA', $annuaire->all());
+        $this->assertNull(Recouvrement::factures()->firstWhere('id', $facture->id));
+        $this->assertNull(Recouvrement::factures()->firstWhere('id', $avoir->id));
     }
 
     /** L'état des impayés suit la même règle : filtre « ouvertes », totaux, report. */

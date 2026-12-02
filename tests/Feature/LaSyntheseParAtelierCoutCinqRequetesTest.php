@@ -270,6 +270,8 @@ class LaSyntheseParAtelierCoutCinqRequetesTest extends TestCase
         $plage = $this->plage();
         // La lecture du schéma (colonne de reprise) se fait une fois par processus : pas un agrégat.
         \App\Support\SchemaDisponible::colonne('charges', 'mouvement_caisse_id');
+        // De même pour les avoirs rattachés, que le reste dû déduit depuis le 01/12.
+        \App\Support\SchemaDisponible::colonne('factures', 'avoir_de_id');
 
         DB::enableQueryLog();
         $lignes = SyntheseParAtelier::calculer($sites, ...$plage, idsVilles: $idsVilles);

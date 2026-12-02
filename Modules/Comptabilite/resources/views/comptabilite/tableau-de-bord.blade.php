@@ -91,7 +91,9 @@ $facturesEnAttenteQ = computed(function () {
 // en base : l'encours compte des milliers de factures.
 $facturesEnAttente = computed(fn () => (clone $this->facturesEnAttenteQ)
     ->select('factures.*')
-    ->selectRaw('factures.montant - '.Facture::ENCAISSE_SQL.' as reste_calcule')
+    // Le reste dû de la maison, avoirs rattachés compris (01/12) : `montant − encaissé` montrait
+    // une facture avoirée au montant de sa facture.
+    ->selectRaw(Facture::resteSql().' as reste_calcule')
     ->orderByDesc('reste_calcule')->orderByDesc('factures.id')
     ->forPage($this->pageAttente, 10)
     ->get());
@@ -99,7 +101,7 @@ $facturesEnAttente = computed(fn () => (clone $this->facturesEnAttenteQ)
 $encours = computed(function () {
     // En deux temps : MySQL refuse la sous-requête du reste dans un `sum()` (ERR-XEYTWV).
     $lignes = (clone $this->facturesEnAttenteQ)
-        ->selectRaw('factures.montant - '.Facture::ENCAISSE_SQL.' as reste');
+        ->selectRaw(Facture::resteSql().' as reste');
 
     $ligne = \Illuminate\Support\Facades\DB::query()->fromSub($lignes->toBase(), 'l')
         ->selectRaw('count(*) as nombre, coalesce(sum(l.reste), 0) as reste')

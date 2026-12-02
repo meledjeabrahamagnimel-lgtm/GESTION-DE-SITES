@@ -283,6 +283,9 @@ Route::middleware(['auth', 'role:gerant|responsable_ville|responsable_site|caiss
     // tableau vers le bas et se perdait au premier changement de page.
     Volt::route('/impayes/creance/{creance}', 'pilotage.impayes-detail')
         ->name('impayes.detail')->whereNumber('creance');
+    // Les avoirs, tracés à part — 01/12 : ils ne paraissent plus au recouvrement ni dans
+    // l'extrait. Mêmes rôles que l'état, d'où l'avoir se fait ; le composant les revérifie.
+    Volt::route('/impayes/avoirs', 'pilotage.impayes-avoirs')->name('impayes.avoirs');
 });
 
 /*

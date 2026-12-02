@@ -97,10 +97,19 @@ $estCourtier = computed(fn () => $this->toutes->contains(
 
 $ouvertes = computed(fn () => $this->toutes->filter(fn (Facture $f) => Recouvrement::reste($f) >= Recouvrement::SEUIL_SOLDE));
 
+/*
+ * **Les avoirs à part du réglé — 01/12.** Une facture entièrement avoirée ne paraît plus ici
+ * (`Recouvrement::requete()`), ni la ligne d'avoir. Celle qui l'est en partie reste : son avoir a
+ * sa colonne, et le réglé est ce qui est entré — « montant − reste » faisait passer l'avoir pour un
+ * paiement. TTC + avoir − réglé = reste, ligne à ligne et au total.
+ */
+$avecAvoirs = computed(fn () => $this->factures->contains(fn (Facture $f) => $f->avoirsRattaches() < 0));
+
 $totaux = computed(fn () => [
-    'ttc' => $this->factures->sum('montant'),
-    'regle' => $this->factures->sum(fn (Facture $f) => montant_de($f->montant) - Recouvrement::reste($f)),
-    'reste' => $this->factures->sum(fn (Facture $f) => Recouvrement::reste($f)),
+    'ttc' => montant_de($this->factures->sum(fn (Facture $f) => montant_de($f->montant))),
+    'avoir' => montant_de($this->factures->sum(fn (Facture $f) => $f->avoirsRattaches())),
+    'regle' => montant_de($this->factures->sum(fn (Facture $f) => Recouvrement::montantNet($f) - Recouvrement::reste($f))),
+    'reste' => montant_de($this->factures->sum(fn (Facture $f) => Recouvrement::reste($f))),
 ]);
 
 ?>
@@ -156,6 +165,11 @@ $totaux = computed(fn () => [
                 <label>&nbsp;</label>
                 <div class="rec-hint" style="margin:0;">
                     {{ $this->tiers === '' ? '—' : $this->ouvertes->count().' facture(s) ouverte(s)' }}
+                    {{-- Les avoirs ne figurent plus sur l'extrait (01/12) : ils se lisent sur leur page,
+                         ouverte aux rôles de l'état des impayés seulement. --}}
+                    @if ($this->tiers !== '' && \Modules\Noyau\Exploitation\Services\RegistreDesAvoirs::peutLire(auth()->user()))
+                        · <a href="{{ route('impayes.avoirs', ['recherche' => $this->tiers]) }}">ses avoirs</a>
+                    @endif
                 </div>
             </div>
         </div>
@@ -235,6 +249,9 @@ $totaux = computed(fn () => [
                             <th>Véhicule</th>
                             <th>Immat.</th>
                             <th class="num">Montant TTC</th>
+                            @if ($this->avecAvoirs)
+                                <th class="num">Avoir</th>
+                            @endif
                             <th class="num">Réglé</th>
                             <th class="num">Reste à payer</th>
                             <th>Ancienneté</th>
@@ -269,7 +286,10 @@ $totaux = computed(fn () => [
                                 <td>{{ $facture->vehicule }}</td>
                                 <td>{{ $facture->immatriculation }}</td>
                                 <td class="num">{{ montant_nombre(montant_de($facture->montant)) }}</td>
-                                <td class="num">{{ montant_nombre(montant_de($facture->montant) - $reste) }}</td>
+                                @if ($this->avecAvoirs)
+                                    <td class="num">{{ $facture->avoirsRattaches() < 0 ? montant_nombre($facture->avoirsRattaches()) : '—' }}</td>
+                                @endif
+                                <td class="num">{{ montant_nombre(Recouvrement::montantNet($facture) - $reste) }}</td>
                                 <td class="num"><b>{{ montant_nombre($reste) }}</b></td>
                                 <td>
                                     <span class="pill {{ $niveau['classe'] }}">{{ $niveau['libelle'] }}</span>
@@ -285,7 +305,7 @@ $totaux = computed(fn () => [
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="{{ $this->estCourtier ? 11 : 10 }}" style="text-align:center; color:#5A6472; padding:26px;">
+                                <td colspan="{{ ($this->estCourtier ? 11 : 10) + ($this->avecAvoirs ? 1 : 0) }}" style="text-align:center; color:#5A6472; padding:26px;">
                                     Aucune facture « {{ Recouvrement::ETATS_DE_REGLEMENT[$reglement] ?? 'Tous' }} » pour ce tiers à cette date.
                                 </td>
                             </tr>
@@ -295,6 +315,9 @@ $totaux = computed(fn () => [
                             <tr class="tot">
                                 <td colspan="{{ $this->estCourtier ? 7 : 6 }}">TOTAUX</td>
                                 <td class="num">{{ montant_nombre($this->totaux['ttc']) }}</td>
+                                @if ($this->avecAvoirs)
+                                    <td class="num">{{ montant_nombre($this->totaux['avoir']) }}</td>
+                                @endif
                                 <td class="num">{{ montant_nombre($this->totaux['regle']) }}</td>
                                 <td class="num">{{ montant_nombre($this->totaux['reste']) }}</td>
                                 <td></td>
