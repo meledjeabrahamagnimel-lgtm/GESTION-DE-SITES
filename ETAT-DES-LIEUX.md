@@ -3580,3 +3580,6 @@ fournisseur affecté. Voir `docs/COMPTAFLOW/ETAT-DES-IMPUTATIONS-ET-DES-IA.md` p
   (`/mcp/gestion`, jetons, OAuth ; paquets laravel/mcp et laravel/passport : `composer install` et
   `php artisan passport:keys` au déploiement), rapport par semaines/mois/plage, Commerciaux avant
   Conclusion. Voir docs/PLAN-GENERAL.md, docs/MCP.md, docs/ASSISTANT-IA-ACTIONS.md.
+- 02/12 : avoirs hors du recouvrement (page Avoirs, constat `avoirs:rattacher`), imputation par opération
+  et lettrage (migrations 2026_12_01_000001 ×2), onglet Conformité, MCP en écriture ; COMPTAFLOW multi-
+  applications (branche fusionnée côté COMPTAFLOW). Détail : docs/PLAN-GENERAL.md.

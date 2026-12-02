@@ -144,6 +144,20 @@ principale est **le dépôt de fichiers, que l'IA lit et analyse**.
 - [ ] Test ancien en échec relevé le 30/11 : `LAffichageGeneralMontreLesProspectionsDeTousTest` (dépend
       de la date, échoue aussi sur les versions antérieures).
 
+### Fait le 02/12
+- [x] Avoirs : une facture entièrement avoirée sort du recouvrement, de l'extrait et des exports (client et
+      tiers) ; écran Avoir par tiers payant et n° ; page « Avoirs » ; `avoirs:rattacher --details` (constat,
+      `--appliquer` seulement avec accord).
+- [x] Écritures : page d'imputation par opération (Ventes ; Charges : FNE puis catégories), comptes proposés
+      et modifiables, validation (seul le validé entre au journal), verrou règle/IA, anti-doublon caisse↔FNE,
+      lettrage, Déverser et Générer qui disent le bilan réel ; outils IA modifier_comptes_ecriture et
+      proposer_lettrage.
+- [x] Rapport : onglet Conformité (déclaré = facture avec n° de sticker, à confirmer).
+- [x] MCP : gestes en écriture en deux temps (`mcp.ecrire`) ; `mcp.utiliser` n'est plus donné d'office.
+- [x] COMPTAFLOW : un dossier lié à plusieurs applications, clés préfixées par source, exercice de la date,
+      refus explicites (clos, déséquilibre, ligne à deux comptes), révocation effective.
+- [ ] Questions : règle du « déclaré » (sticker ?) ; résultat de `avoirs:rattacher --details`.
+
 ## 5. Étape 2 — Les écritures comptables, bouclées
 
 1. [ ] Validation du plan proposé par le comptable (706100/706200, 443200, caisses, codes banque).
