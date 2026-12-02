@@ -170,6 +170,14 @@ $totaux = computed(fn () => [
                     @if ($this->tiers !== '' && \Modules\Noyau\Exploitation\Services\RegistreDesAvoirs::peutLire(auth()->user()))
                         · <a href="{{ route('impayes.avoirs', ['recherche' => $this->tiers]) }}">ses avoirs</a>
                     @endif
+                    {{-- « Faire un avoir » depuis le recouvrement (02/12) : le même écran et le même
+                         traitement que l'état des impayés, ouvert sur ce client ou ce tiers. Un seul
+                         avoir, rattaché à sa facture, agit partout : état, recouvrement, extrait, page
+                         Avoirs. Le panneau revérifie le périmètre et l'atelier au serveur. --}}
+                    @if ($this->tiers !== '' && \Modules\Noyau\Exploitation\Services\RegistreDesAvoirs::peutLire(auth()->user())
+                        && \Modules\Noyau\Entreprises\Modeles\Site::visiblesPour(auth()->user())->isNotEmpty())
+                        · <a href="{{ route('impayes', ['avoir' => 1, 'tiers' => $this->tiers]) }}" class="bouton" style="padding:3px 10px; font-size:12px; text-decoration:none;">Faire un avoir</a>
+                    @endif
                 </div>
             </div>
         </div>

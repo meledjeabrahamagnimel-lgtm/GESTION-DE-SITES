@@ -126,6 +126,24 @@ class LesAvoirsSortentDuRecouvrementTest extends TestCase
     }
 
     /** Une facture avoirée en partie reste, son reste réduit ; l'avoir n'est pas compté comme un règlement. */
+    /**
+     * « Faire un avoir » depuis l'extrait du recouvrement (02/12) : le lien ouvre le même panneau que
+     * l'état des impayés, sur ce tiers ; l'avoir fait là sort la facture des deux côtés.
+     */
+    public function test_l_extrait_ouvre_le_meme_avoir_sur_son_tiers(): void
+    {
+        $this->actingAs($this->compte('gerant'));
+        $facture = $this->facture('F-SALAM-EXTRAIT', 500_000, client: 'KOUAME', deposeChez: 'SALAM', assureur: 'ALLIANZ');
+
+        $lien = route('impayes', ['avoir' => 1, 'tiers' => 'SALAM']);
+        $this->get(route('recouvrement.extrait', ['tiers' => 'SALAM']))->assertOk()
+            ->assertSee('Faire un avoir')->assertSee(e($lien), false);
+        $this->get($lien)->assertOk()->assertSee('F-SALAM-EXTRAIT');
+
+        $this->avoirParLeBouton('SALAM', $facture, '500000');
+        $this->get(route('recouvrement.extrait', ['tiers' => 'SALAM']))->assertDontSee('F-SALAM-EXTRAIT');
+    }
+
     public function test_un_avoir_partiel_reduit_le_reste_sans_passer_pour_un_reglement(): void
     {
         $this->actingAs($this->compte('gerant'));
