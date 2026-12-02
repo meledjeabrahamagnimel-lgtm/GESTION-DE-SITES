@@ -40,6 +40,12 @@ final class ActionsConfirmables
             \Modules\Noyau\IA\Actions\CorrigerUnClient::class,
             \Modules\Noyau\IA\Actions\EnregistrerLaTvaLue::class,
         ],
+        // L'Assistant IA des écritures (01/12) : changer les comptes d'une opération proposée, proposer
+        // un lettrage — les gestes de la page d'imputation et de l'écran Lettrage, par leurs services.
+        'ecritures' => [
+            \Modules\Noyau\IA\Actions\ModifierLesComptesDUneEcriture::class,
+            \Modules\Noyau\IA\Actions\ProposerUnLettrage::class,
+        ],
     ];
 
     public static function disponible(): bool
@@ -53,6 +59,8 @@ final class ActionsConfirmables
         return match ($module) {
             'rapport' => HabilitationsDActions::accorde($compte, 'rapport', 'voir') && HabilitationsDActions::accorde($compte, 'rapport', 'ia'),
             'assistant' => HabilitationsDActions::accorde($compte, 'assistant', 'utiliser') && HabilitationsDActions::accorde($compte, 'assistant', 'agir'),
+            // Discuter avec l'assistant des écritures : `comptabilite.imputer_ia` ; chaque geste demande en plus le sien.
+            'ecritures' => \Modules\Noyau\Comptabilite\Services\AccesALaComptabilite::peut($compte, 'imputer_ia'),
             default => false,
         };
     }

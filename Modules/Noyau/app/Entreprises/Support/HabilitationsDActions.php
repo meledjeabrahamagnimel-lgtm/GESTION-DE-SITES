@@ -104,7 +104,7 @@ final class HabilitationsDActions
                     'defaut' => ['gerant'],
                 ],
                 'generer' => [
-                    'libelle' => 'Générer les écritures d\'un exercice et enregistrer le paramétrage des comptes',
+                    'libelle' => 'Proposer les écritures, choisir les comptes et valider chaque opération au journal, lettrer, enregistrer le paramétrage des comptes',
                     'defaut' => ['gerant'],
                 ],
                 'lire_tva' => [

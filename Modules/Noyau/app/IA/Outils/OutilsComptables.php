@@ -32,7 +32,7 @@ use Modules\Noyau\IA\Services\RefusDAction;
  */
 final class OutilsComptables
 {
-    public const LECTURES = ['lire_plan_comptable', 'lire_tiers', 'operations_a_verifier', 'charges_autres', 'lire_pieces'];
+    public const LECTURES = ['lire_plan_comptable', 'lire_tiers', 'operations_a_verifier', 'charges_autres', 'lire_pieces', 'operations_a_valider', 'lignes_a_lettrer'];
 
     public function __construct(private readonly User $compte, private readonly string $module = 'ecritures') {}
 
@@ -57,6 +57,7 @@ final class OutilsComptables
         return [
             'lire_plan_comptable' => 'Lecture du plan comptable', 'lire_tiers' => 'Lecture des tiers', 'operations_a_verifier' => 'Lecture des opérations à vérifier',
             'charges_autres' => 'Lecture des charges « Autres »', 'lire_pieces' => 'Lecture des pièces', 'proposer_ecritures' => 'Vérification des écritures proposées',
+            'operations_a_valider' => 'Lecture des opérations à valider', 'lignes_a_lettrer' => 'Lecture des lignes à lettrer',
         ][$nom] ?? null;
     }
 
@@ -85,6 +86,10 @@ final class OutilsComptables
                 'parameters' => ['type' => 'object', 'properties' => new \stdClass]],
             ['name' => 'lire_pieces', 'description' => 'Les pièces fournisseurs du suivi (numéro, fournisseur, date, montant, imputation, reste à payer) ; filtres facultatifs.',
                 'parameters' => ['type' => 'object', 'properties' => ['fournisseur' => ['type' => 'string'], 'du' => ['type' => 'string'], 'au' => ['type' => 'string'], 'limite' => ['type' => 'integer']]]],
+            ['name' => 'operations_a_valider', 'description' => 'Les opérations proposées par la règle et pas encore validées (id, source, pièce, lignes avec leur rang, leur compte et le compte d\'abord proposé). Leurs comptes se changent avec modifier_comptes_ecriture ; une opération validée ou envoyée ne se change plus.',
+                'parameters' => ['type' => 'object', 'properties' => ['rubrique' => ['type' => 'string', 'description' => 'Facultatif : ventes, encaissements, fne, salaires, fonctionnement, pieces, impots, taxes, autres'], 'limite' => ['type' => 'integer']]]],
+            ['name' => 'lignes_a_lettrer', 'description' => 'Les lignes non lettrées des comptes clients (411000) et fournisseurs (401000), au journal, avec leur tiers, et les rapprochements évidents (même tiers, même montant). Un lettrage se propose avec proposer_lettrage.',
+                'parameters' => ['type' => 'object', 'properties' => ['compte_tiers' => ['type' => 'string', 'description' => 'Facultatif : numéro de tiers (410001…)'], 'limite' => ['type' => 'integer']]]],
             ['name' => 'proposer_ecritures', 'description' => 'Propose des groupes d\'écritures : chaque groupe est UNE opération équilibrée (total débit = total crédit exactement), sur des comptes du plan et des tiers existants, dans un journal existant. '
                 .'Aucun arrondi. Le serveur vérifie et refuse tout groupe invalide ; les groupes acceptés attendent la confirmation d\'une personne dans « Propositions IA » du module Écritures.',
                 'parameters' => ['type' => 'object', 'properties' => ['groupes' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
@@ -93,6 +98,8 @@ final class OutilsComptables
                     'reference' => ['type' => 'string'],
                     'libelle' => ['type' => 'string'],
                     'justification' => ['type' => 'string', 'description' => 'Pourquoi cette écriture, d\'après quelle donnée lue'],
+                    'source' => ['type' => 'string', 'description' => 'Facultatif : la pièce que cette écriture porte (facture, caisse, suivi, fne, charge, encaissement, reglement_fournisseur). Une pièce déjà validée par la règle est refusée : une seule source fait foi.'],
+                    'source_id' => ['type' => 'integer', 'description' => 'Avec source : l\'identifiant de la pièce'],
                     'lignes' => ['type' => 'array', 'items' => $ligne],
                 ], 'required' => ['date', 'journal', 'libelle', 'lignes']]]], 'required' => ['groupes']]],
         ];
@@ -128,6 +135,21 @@ final class OutilsComptables
                 ->when(self::date($a['au'] ?? null), fn ($q, $d) => $q->where('date_facture', '<=', $d))
                 ->orderByDesc('date_facture')->limit($borne($a['limite'] ?? null, 30, 80))
                 ->get(['id', 'numero_piece', 'fournisseur', 'date_facture', 'montant', 'montant_regle', 'reste_a_payer', 'imputation'])),
+            'operations_a_valider' => OutilsDeLecture::json(\Modules\Noyau\Comptabilite\Services\ValidationDesOperations::disponible()
+                ? (new \Modules\Noyau\Comptabilite\Services\ImputationParOperation($this->entreprise(), (int) now()->year))->operations()
+                    ->tap(fn ($q) => \Modules\Noyau\Comptabilite\Services\ValidationDesOperations::aValider($q))
+                    ->when(is_string($a['rubrique'] ?? null) && $a['rubrique'] !== '', fn ($q) => $q->whereRaw(\Modules\Noyau\Comptabilite\Services\ImputationParOperation::rubriqueSql().' = ?', [$a['rubrique']]))
+                    ->with('lignes:id,operation_id,rang,compte,compte_propose,compte_tiers,libelle,debit,credit')
+                    ->orderBy('date_operation')->limit($borne($a['limite'] ?? null, 25, 50))
+                    ->get(['id', 'numero_saisie', 'source', 'source_id', 'nature', 'statut', 'date_operation', 'code_journal', 'reference_document', 'libelle', 'total_debit', 'motif'])
+                : 'La mise à jour du serveur du 01/12 n\'est pas passée.'),
+            'lignes_a_lettrer' => OutilsDeLecture::json(\Modules\Noyau\Comptabilite\Services\LettrageComptable::disponible() ? [
+                'lignes' => \Modules\Noyau\Comptabilite\Services\LettrageComptable::ouvertes($this->entreprise(), is_string($a['compte_tiers'] ?? null) && $a['compte_tiers'] !== '' ? $a['compte_tiers'] : null)
+                    ->limit($borne($a['limite'] ?? null, 60, 150))->get()
+                    ->map(fn ($l) => ['ligne_id' => $l->id, 'date' => (string) $l->date_operation, 'piece' => $l->reference_document, 'compte' => $l->compte,
+                        'compte_tiers' => $l->compte_tiers, 'libelle' => $l->libelle, 'debit' => (string) $l->debit, 'credit' => (string) $l->credit])->all(),
+                'rapprochements_evidents' => \Modules\Noyau\Comptabilite\Services\LettrageComptable::propositions($this->entreprise(), 20),
+            ] : 'La mise à jour du serveur du 01/12 n\'est pas passée.'),
             'proposer_ecritures' => $this->proposer($a, $contexte),
             default => 'Outil inconnu : '.$nom,
         };
@@ -166,6 +188,7 @@ final class OutilsComptables
         foreach ($groupes as $i => $g) {
             try {
                 $v = self::verifierLeGroupe($this->entreprise(), is_array($g) ? $g : []);
+                $source = self::sourceCouverte($this->entreprise(), is_array($g) ? $g : []);
             } catch (RefusDAction $e) {
                 $refus[] = 'groupe '.($i + 1).' refusé : '.$e->getMessage();
 
@@ -177,7 +200,7 @@ final class OutilsComptables
                 'lot' => $lot, 'module' => $this->module, 'date_operation' => $v['date'], 'code_journal' => $v['journal'],
                 'reference' => $v['reference'], 'libelle' => $v['libelle'], 'lignes' => $v['lignes'], 'total' => $v['total'],
                 'justification' => $v['justification'], 'statut' => PropositionEcritureIA::PROPOSEE,
-            ]);
+            ] + ($source ? ['source' => $source[0], 'source_id' => $source[1]] : []));
             $acceptes[] = 'groupe '.($i + 1).' → proposition n°'.$p->id;
         }
 
@@ -276,6 +299,32 @@ final class OutilsComptables
             'justification' => trim((string) ($g['justification'] ?? '')) !== '' ? mb_substr(trim((string) $g['justification']), 0, 2000) : null,
             'lignes' => $propres, 'total' => Montants::texte($debit),
         ];
+    }
+
+    /**
+     * La pièce qu'un groupe dit porter, contrôlée — 01/12 : « une seule source fait foi ». Une pièce
+     * déjà validée par la règle (ou déjà partie) est refusée ; sans source, le groupe est une
+     * opération libre (frais bancaires…) qui ne verrouille rien.
+     *
+     * @return array{0: string, 1: int}|null
+     *
+     * @throws RefusDAction
+     */
+    public static function sourceCouverte(int $entrepriseId, array $g): ?array
+    {
+        $source = trim((string) ($g['source'] ?? ''));
+        if ($source === '') {
+            return null;
+        }
+        if (! \Modules\Noyau\Comptabilite\Services\ValidationDesOperations::disponible()) {
+            throw new RefusDAction('la mise à jour du serveur du 01/12 n\'est pas passée : une source ne se déclare pas encore.');
+        }
+        $id = (int) ($g['source_id'] ?? 0);
+        if ($refus = \Modules\Noyau\Comptabilite\Services\ValidationDesOperations::refusPourLIA($entrepriseId, $source, $id)) {
+            throw new RefusDAction($refus);
+        }
+
+        return [$source, $id];
     }
 
     /** Un montant écrit par l'IA, compté exactement ; un format douteux est refusé, jamais deviné. */

@@ -58,15 +58,32 @@ final class PropositionsDEcrituresIA
             'reference' => $proposition->reference, 'libelle' => $proposition->libelle, 'lignes' => $proposition->lignes,
         ]);
 
-        return DB::transaction(function () use ($compte, $proposition, $groupe) {
+        $entrepriseId = (int) $compte->entreprise_id;
+
+        return DB::transaction(function () use ($compte, $proposition, $groupe, $entrepriseId) {
             // Un seul passage : deux clics, ou « Tout confirmer » pendant un clic, n'écrivent pas deux fois.
             if (PropositionEcritureIA::query()->whereKey($proposition->id)->where('statut', PropositionEcritureIA::PROPOSEE)
                 ->update(['statut' => PropositionEcritureIA::CONFIRMEE, 'decide_par' => $compte->id, 'decide_le' => now()]) === 0) {
                 throw new RefusDAction('Ce groupe a déjà été traité.');
             }
 
-            $operation = (new GenerateurDEcritures((int) $compte->entreprise_id))->ecrireUneOperationProposee(
+            // Une seule source fait foi (01/12) : la pièce que le groupe porte ne doit pas être déjà
+            // validée par la règle ; confirmée, elle est tenue par l'IA et la règle retire son brouillon.
+            if ($proposition->source !== null && ValidationDesOperations::disponible()) {
+                if ($refus = ValidationDesOperations::refusPourLIA($entrepriseId, $proposition->source, (int) $proposition->source_id)) {
+                    throw new RefusDAction($refus);
+                }
+                ValidationDesOperations::poserLeVerrou($entrepriseId, $proposition->source, (int) $proposition->source_id,
+                    ValidationDesOperations::IA, $compte, propositionId: $proposition->id);
+                ValidationDesOperations::retirerLeBrouillonDeLaRegle($entrepriseId, $proposition->source, (int) $proposition->source_id);
+            }
+
+            $operation = (new GenerateurDEcritures($entrepriseId))->ecrireUneOperationProposee(
                 $proposition->id, $groupe['date'], $groupe['journal'], $groupe['reference'], $groupe['libelle'], $groupe['lignes']);
+            // Confirmer est la validation : une personne habilitée a lu le groupe et l'a voulu au journal.
+            if (ValidationDesOperations::disponible() && $operation->statut === \Modules\Noyau\Comptabilite\Modeles\OperationComptable::PRETE) {
+                $operation->forceFill(['validee_le' => now(), 'validee_par' => $compte->id])->save();
+            }
 
             $proposition->forceFill(['statut' => PropositionEcritureIA::CONFIRMEE, 'operation_id' => $operation->id, 'decide_par' => $compte->id, 'decide_le' => now()])->save();
 

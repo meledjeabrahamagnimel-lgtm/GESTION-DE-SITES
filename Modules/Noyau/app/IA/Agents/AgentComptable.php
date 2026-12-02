@@ -7,6 +7,7 @@ use Modules\Noyau\Comptabilite\Services\AccesALaComptabilite;
 use Modules\Noyau\IA\Contrats\AgentIA;
 use Modules\Noyau\IA\Outils\OutilsComptables;
 use Modules\Noyau\IA\Outils\OutilsDeLecture;
+use Modules\Noyau\IA\Services\ActionsConfirmables;
 
 /**
  * L'assistant du module Écritures — 26/11.
@@ -56,7 +57,10 @@ final class AgentComptable implements AgentIA
             .'sur des comptes et des journaux lus avec lire_plan_comptable, des tiers lus avec lire_tiers portés sur leur compte collectif. '
             .'On n\'arrondit jamais un montant : recopie-le exactement, en texte décimal. Une pièce et son règlement sont deux opérations. '
             .'Justifie chaque groupe par la donnée lue. Le serveur refuse ce qui ne tient pas : corrige et repropose. '
-            .'Une proposition n\'est pas une écriture : elle attend qu\'une personne la confirme dans la section « Propositions IA ».';
+            .'Une proposition n\'est pas une écriture : elle attend qu\'une personne la confirme dans la section « Propositions IA ». '
+            .'Quand un groupe porte une pièce précise (une facture, une sortie de caisse, une FNE…), donne sa source et son source_id : une pièce déjà validée par la règle est refusée, une seule source fait foi. '
+            .'Pour corriger le compte d\'une opération proposée par la règle et pas encore validée, lis operations_a_valider puis utilise modifier_comptes_ecriture ; '
+            .'pour rapprocher une facture et son règlement d\'un même tiers, lis lignes_a_lettrer puis utilise proposer_lettrage. Ces gestes attendent la confirmation de l\'utilisateur.';
     }
 
     public function outils(): array
@@ -67,12 +71,17 @@ final class AgentComptable implements AgentIA
             $outils = [...$outils, ...array_values(array_filter((new OutilsDeLecture($this->compte, (int) now()->year))->definitions(), fn ($o) => $o['name'] === 'ecritures_comptables'))];
         }
 
-        return $outils;
+        // Les gestes confirmables (01/12) : changer les comptes d'une opération proposée, proposer un lettrage.
+        return [...$outils, ...ActionsConfirmables::outils('ecritures', $this->compte)];
     }
 
     public function executer(string $nom, array $arguments, array $contexte = []): string
     {
         abort_unless($this->peutDiscuter(), 403);
+
+        if (ActionsConfirmables::estUneAction('ecritures', $nom)) {
+            return ActionsConfirmables::proposer('ecritures', $this->compte, $nom, $arguments, $contexte);
+        }
 
         if ($nom === 'ecritures_comptables') {
             return (new OutilsDeLecture($this->compte, (int) now()->year))->executer($nom, $arguments);

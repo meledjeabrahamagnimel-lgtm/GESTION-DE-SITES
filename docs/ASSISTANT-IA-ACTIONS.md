@@ -89,3 +89,16 @@ Quand on ajoute une action :
 Les gestes des propositions d'écritures (`ProposerDesEcritures`, `ConfirmerUneEcritureProposee`,
 `RejeterUneEcritureProposee`) sont des `ActionConfirmable` de `IA/Actions` inscrits seulement dans
 `GestesParMcp::ECRITURES` : l'écran Écritures garde ses boutons.
+
+## Les actions de l'Assistant IA des écritures (01/12)
+
+Catalogue `ecritures` : discuter demande `comptabilite.imputer_ia`, chaque geste en plus le sien.
+
+| Outil | Écran d'origine | Habilitation | Service |
+|---|---|---|---|
+| `modifier_comptes_ecriture` | Imputation par opération, compte d'une ligne | `comptabilite.generer` | `ValidationDesOperations::changerLesComptes` |
+| `proposer_lettrage` | Lettrage | `comptabilite.generer` | `LettrageComptable::lettrer` |
+
+Lectures ajoutées à `OutilsComptables` : `operations_a_valider`, `lignes_a_lettrer`. `proposer_ecritures`
+accepte `source` / `source_id` : une pièce déjà validée par la règle est refusée, et confirmée, la
+pièce est tenue par l'IA (`verrous_ecritures`) — une seule source fait foi.

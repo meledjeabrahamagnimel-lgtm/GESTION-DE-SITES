@@ -26,7 +26,9 @@ use Throwable;
  *    COMPTAFLOW le rattache aux lignes déjà reçues, il ne peut donc partir qu'après elles.
  *
  * Une opération « à vérifier » ou déjà acceptée ne part pas. Un refus garde son message et se
- * retente au passage suivant, cinq fois au plus.
+ * retente au passage suivant, cinq fois au plus. Depuis le 01/12, seule une opération **au journal**
+ * part — validée par une personne à la page d'imputation (`ValidationDesOperations::auJournal`) :
+ * une proposition du moteur qui n'a pas été validée reste chez nous.
  *
  * **Le débit de COMPTAFLOW** (constat dans son code, 25/11) : `throttle:60,1` sur les écritures,
  * `throttle:20,1` sur les justificatifs, et un compteur **commun** à ces routes pour une même IP.
@@ -53,22 +55,39 @@ final class DeversementComptable
 
     public function __construct(private readonly int $entrepriseId, private readonly ComptaflowClient $client = new ComptaflowClient) {}
 
-    /** @return array{envoyees: int, acceptees: int, refusees: int, justificatifs: int, message: ?string} */
+    /** La liaison active de l'entreprise, ou null : « non liée » et « en erreur » ne déversent pas. */
+    public static function liaisonActive(int $entrepriseId): ?LiaisonComptaflow
+    {
+        $liaison = LiaisonComptaflow::withoutGlobalScopes()->where('entreprise_id', $entrepriseId)->first();
+
+        return $liaison && $liaison->statut === 'active' ? $liaison : null;
+    }
+
+    /**
+     * Les opérations qu'un passage enverrait : au journal, prêtes, pas encore acceptées, moins de
+     * cinq essais. L'écran les compte avant de lancer quoi que ce soit (01/12).
+     */
+    public static function aEnvoyer(int $entrepriseId)
+    {
+        return ValidationDesOperations::auJournal(OperationComptable::withoutGlobalScopes()
+            ->where('entreprise_id', $entrepriseId)
+            ->where('statut', '!=', OperationComptable::A_VERIFIER)
+            ->whereIn('statut_deversement', ['non_envoyee', 'refusee'])
+            ->where('essais', '<', self::ESSAIS_MAX));
+    }
+
+    /** @return array{envoyees: int, acceptees: int, refusees: int, justificatifs: int, message: ?string, motifs: list<string>} */
     public function deverser(?int $limite = 200): array
     {
-        $bilan = ['envoyees' => 0, 'acceptees' => 0, 'refusees' => 0, 'justificatifs' => 0, 'message' => null];
+        $bilan = ['envoyees' => 0, 'acceptees' => 0, 'refusees' => 0, 'justificatifs' => 0, 'message' => null, 'motifs' => []];
 
-        $liaison = LiaisonComptaflow::withoutGlobalScopes()->where('entreprise_id', $this->entrepriseId)->first();
-        if (! $liaison || $liaison->statut !== 'active') {
+        $liaison = self::liaisonActive($this->entrepriseId);
+        if (! $liaison) {
             return ['message' => 'Aucune liaison COMPTAFLOW active pour cette entreprise.'] + $bilan;
         }
 
-        $operations = OperationComptable::withoutGlobalScopes()->with('lignes')
-            ->where('entreprise_id', $this->entrepriseId)
-            ->where('statut', '!=', OperationComptable::A_VERIFIER)
-            ->whereIn('statut_deversement', ['non_envoyee', 'refusee'])
-            ->where('essais', '<', self::ESSAIS_MAX)
-            // Une opération contre-passée n'est envoyée que si elle était déjà partie : sinon elle a été remplacée.
+        // Une opération contre-passée n'est envoyée que si elle était déjà partie : sinon elle a été remplacée.
+        $operations = self::aEnvoyer($this->entrepriseId)->with('lignes')
             ->orderBy('numero_saisie')->limit($limite)->get();
 
         $derniere = null;
@@ -95,6 +114,9 @@ final class DeversementComptable
                         ? ['statut_deversement' => 'acceptee', 'message_deversement' => null, 'deversee_le' => now()]
                         : ['statut_deversement' => 'refusee', 'message_deversement' => mb_substr(implode(' ; ', $refus), 0, 2000)])->save();
                     $refus === [] ? $bilan['acceptees']++ : $bilan['refusees']++;
+                    if ($refus !== []) {
+                        $this->motif($bilan, $operation, implode(' ; ', $refus));
+                    }
                 } catch (DebitComptaflowDepasse $e) {
                     // Rien n'est arrivé chez COMPTAFLOW : l'opération reprend son état, sans essai consommé.
                     $operation->forceFill($avant)->save();
@@ -104,6 +126,7 @@ final class DeversementComptable
                 } catch (Throwable $e) {
                     $operation->forceFill(['statut_deversement' => 'refusee', 'message_deversement' => mb_substr($e->getMessage(), 0, 2000)])->save();
                     $bilan['refusees']++;
+                    $this->motif($bilan, $operation, $e->getMessage());
                 }
                 $bilan['envoyees']++;
                 $derniere = $operation;
@@ -127,6 +150,14 @@ final class DeversementComptable
         ], fn ($v) => $v !== null))->save();
 
         return $bilan;
+    }
+
+    /** Le motif d'un refus, pour le bilan de l'écran : vingt au plus, chacun nommé par sa pièce. */
+    private function motif(array &$bilan, OperationComptable $operation, string $message): void
+    {
+        if (count($bilan['motifs']) < 20) {
+            $bilan['motifs'][] = mb_substr('n°'.$operation->numero_saisie.' ('.$operation->reference_document.') : '.$message, 0, 400);
+        }
     }
 
     /**

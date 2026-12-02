@@ -13,7 +13,7 @@ use Modules\Noyau\Commun\Concerns\AppartientAUneEntreprise;
  * le confirme, et passe alors par le moteur des écritures
  * (`GenerateurDEcritures::ecrireUneOperationProposee`), qui refait ses contrôles.
  */
-#[Fillable(['entreprise_id', 'user_id', 'discussion_id', 'lot', 'module', 'date_operation', 'code_journal', 'reference', 'libelle', 'lignes', 'total', 'justification', 'statut', 'operation_id', 'decide_par', 'decide_le'])]
+#[Fillable(['entreprise_id', 'user_id', 'discussion_id', 'lot', 'module', 'date_operation', 'code_journal', 'reference', 'libelle', 'lignes', 'total', 'justification', 'statut', 'operation_id', 'decide_par', 'decide_le', 'source', 'source_id'])]
 class PropositionEcritureIA extends Model
 {
     use AppartientAUneEntreprise;

@@ -205,6 +205,8 @@ class LesEcrituresComptablesSeGenerentTest extends TestCase
         ]);
         $this->sortie('ACHAT PIECES', 40000, 'CFAO');
         $this->generer();
+        // Depuis le 01/12, seule une opération validée part vers COMPTAFLOW.
+        OperationComptable::withoutGlobalScopes()->update(['validee_le' => now()]);
         Http::fake([
             '*/referentiel/deverser' => Http::response(['success' => true]),
             '*/ecritures/deverser' => Http::response(['success' => true, 'count' => 2, 'ignorees' => 0, 'refus' => []]),
