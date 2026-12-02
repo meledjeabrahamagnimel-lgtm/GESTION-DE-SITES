@@ -184,6 +184,8 @@ state([
     // laquelle il s'ouvre quand on arrive d'une autre page.
     'porterOuvert' => false,
     'avoirOuvert' => false,
+    // Le nom avec lequel le panneau Avoir s'ouvre quand on arrive d'un autre écran (01/12).
+    'avoirTiers' => '',
     'porterFacture' => null,
 
     /*
@@ -210,6 +212,14 @@ mount(function () {
     // « Porter à l'état » depuis le chiffre d'affaires arrive ici, panneau ouvert sur la
     // facture. Le composant la relit dans le périmètre avant de la montrer.
     $aPorter = request()->integer('porter');
+
+    // « Faire un avoir » depuis la liste des avoirs ou l'extrait (01/12) : le panneau s'ouvre, le
+    // nom reçu n'y est qu'une recherche. Seulement pour qui a un atelier où l'écrire — le panneau
+    // refuserait sinon, et la page avec lui.
+    if (request()->boolean('avoir') && Site::visiblesPour(auth()->user())->isNotEmpty()) {
+        $this->avoirOuvert = true;
+        $this->avoirTiers = mb_substr(trim(request()->string('tiers')->toString()), 0, 190);
+    }
 
     if ($aPorter > 0) {
         $this->porterOuvert = true;
@@ -1043,6 +1053,11 @@ $basculerPortage = function () {
 
             <a href="{{ route('impayes.etat-initial') }}" class="bouton bouton-secondaire"
                 style="padding:9px 16px; white-space:nowrap; text-decoration:none;">Tableau état initial</a>
+
+            {{-- Les avoirs, tracés à part — 01/12 : « un bouton Avoirs qui dit voici les avoirs, et sur
+                 quelle facture ». Hors du bloc des saisies : l'équipe du recouvrement les lit aussi. --}}
+            <a href="{{ route('impayes.avoirs') }}" class="bouton bouton-secondaire"
+                style="padding:9px 16px; white-space:nowrap; text-decoration:none;">Avoirs</a>
         </div>
     </div>
 
@@ -1137,7 +1152,7 @@ $basculerPortage = function () {
 
     {{-- L'avoir — 27/10 : un composant à part, comme « Porter » ; il prévient l'état quand il a écrit. --}}
     @if ($avoirOuvert)
-        <livewire:pilotage.impayes-avoir wire:key="avoir" />
+        <livewire:pilotage.impayes-avoir wire:key="avoir" :tiers="$avoirTiers" />
     @endif
 
     {{-- Porter une facture existante : la communication du reste de l'application vers l'état.

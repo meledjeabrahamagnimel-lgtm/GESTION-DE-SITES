@@ -147,7 +147,8 @@ class TelechargementController
             ['Courtier', 'Facturé', 'Réglé', 'Reste à payer', 'Factures ouvertes', 'Compagnies', 'Niveau'],
             $lignes->map(fn (array $l) => [
                 $l['courtier'],
-                (int) $l['facture'],
+                // Jamais `(int)` sur un montant (piège 17) : le facturé net d'un avoir a des décimales.
+                montant_de($l['facture']),
                 montant_de($l['regle']),
                 montant_de($l['reste']),
                 (int) $l['ouvertes'],
@@ -178,7 +179,7 @@ class TelechargementController
                 $l['tiers'],
                 implode(' · ', $l['roles']) ?: 'Déclaré',
                 (int) $l['factures'],
-                (int) $l['facture'],
+                montant_de($l['facture']),
                 montant_de($l['regle']),
                 montant_de($l['reste']),
                 (int) $l['ouvertes'],
@@ -332,6 +333,7 @@ class TelechargementController
         );
         $regle = 0;
         $reste = 0;
+        $avoirs = 0;
 
         /*
          * Les colonnes de l'écran, toutes. Le document sortait sans la date de dépôt, sans le
@@ -339,11 +341,15 @@ class TelechargementController
          * c'est-à-dire sans ce qui permet à celui qui le reçoit de retrouver ses dossiers. Un
          * extrait qu'on ne peut pas rapprocher se conteste, et il a raison de se contester.
          */
-        $corps = $factures->map(function (Facture $f) use ($arrete, &$regle, &$reste) {
+        $corps = $factures->map(function (Facture $f) use ($arrete, &$regle, &$reste, &$avoirs) {
             $du = Recouvrement::reste($f);
             $age = Recouvrement::anciennete($f, $arrete);
-            $regle += montant_de($f->montant) - $du;
-            $reste += $du;
+            // L'avoir a sa colonne (01/12) : le réglé est ce qui est entré, pas ce que l'avoir a retiré.
+            $avoir = $f->avoirsRattaches();
+            $paye = montant_de(Recouvrement::montantNet($f) - $du);
+            $regle = montant_de($regle + $paye);
+            $reste = montant_de($reste + $du);
+            $avoirs = montant_de($avoirs + $avoir);
 
             $pourLeCompte = trim((string) $f->depose_chez) !== ''
                 ? ($f->client ?: Recouvrement::assuranceDe($f))
@@ -361,7 +367,8 @@ class TelechargementController
                 (string) ($f->vehicule ?: '—'),
                 (string) ($f->immatriculation ?: '—'),
                 montant_de($f->montant),
-                montant_de($f->montant) - $du,
+                $avoir,
+                $paye,
                 $du,
                 $du < Recouvrement::SEUIL_SOLDE ? 'Soldée' : ($age === null ? '—' : $age.' j'),
             ];
@@ -369,9 +376,9 @@ class TelechargementController
 
         $donnees = [
             ['Date de facturation', 'Date de dépôt', 'N° facture', 'N° sinistre', 'Client (assuré)', 'Pour le compte de',
-                'Véhicule', 'Immatriculation', 'Montant TTC', 'Réglé', 'Reste à payer', 'Ancienneté'],
+                'Véhicule', 'Immatriculation', 'Montant TTC', 'Avoir', 'Réglé', 'Reste à payer', 'Ancienneté'],
             $corps,
-            ['TOTAL', '', '', '', '', '', '', '', montant_de($factures->sum('montant')), $regle, $reste, ''],
+            ['TOTAL', '', '', '', '', '', '', '', montant_de($factures->sum(fn (Facture $f) => montant_de($f->montant))), $avoirs, $regle, $reste, ''],
             [],
         ];
 

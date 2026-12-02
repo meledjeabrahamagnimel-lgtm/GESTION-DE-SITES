@@ -619,7 +619,8 @@ $facturesOuvertesParBanque = computed(function () {
         ->whereBetween('factures.date', [$debut, $fin])
         ->whereNotNull('factures.banque')
         ->avecResteAEncaisser()
-        ->selectRaw('factures.banque as libelle, factures.montant - '.Facture::ENCAISSE_SQL.' as reste');
+        // Avoirs rattachés déduits (01/12), comme partout où l'on lit un reste dû.
+        ->selectRaw('factures.banque as libelle, '.Facture::resteSql().' as reste');
 
     $groupes = DB::query()->fromSub($lignes->toBase(), 'l')
         ->groupBy('l.libelle')

@@ -33,6 +33,8 @@ class NoyauServiceProvider extends ServiceProvider
                 \Modules\Noyau\Console\CompterLesDoublonsDuCa::class,
                 \Modules\Noyau\Console\DeclarerLesBanques::class,
                 \Modules\Noyau\Console\SituerLesFactures::class,
+                // Constat par défaut, `--appliquer` sur accord du propriétaire (01/12).
+                \Modules\Noyau\Console\RattacherLesAvoirs::class,
                 \Modules\Noyau\Console\TraiterUnLotImporte::class,
                 \Modules\Noyau\Console\ReleverLesAchatsFne::class,
                 \Modules\Noyau\Console\ActualiserLesAchatsFne::class,
